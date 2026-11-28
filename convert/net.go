@@ -2,7 +2,6 @@ package convert
 
 import (
 	"net"
-	"net/http"
 	"strings"
 
 	"github.com/oekit/pkg/errors"
@@ -22,7 +21,7 @@ var defaultTrustedProxies = []string{
 // DefaultTrustedProxies 返回默认可信代理 CIDR 列表的副本。
 //
 // 返回副本而非包级切片本身：包级切片一旦被调用方改写（append / 排序 / 改元素），
-// 会静默改变本包 GetClientIP 的判定口径。框架适配层（如 Hertz 侧）用本函数
+// 会静默改变本包 ResolveClientIP 的判定口径。框架适配层（如 Hertz 侧）用本函数
 // 取同一份默认口径，避免各框架各抄一份内网网段清单后各自漂移。
 func DefaultTrustedProxies() []string {
 	out := make([]string, len(defaultTrustedProxies))
@@ -182,8 +181,8 @@ func parseTrustedProxy(item string) (*net.IPNet, error) {
 //     「代理写的」与「客户端自带的」——大量网关（Envoy / Higress / Traefik）默认
 //     不写该头，但会**原样透传**客户端自带的 X-Real-IP，于是 XFF 那条有右向左
 //     可信链保护的路径与 XRI 这条没有保护的路径信任强度不对等：客户端可以任意
-//     改写自己的客户端 IP（pkg#106）。需要采信 X-Real-IP 的部署请显式调用
-//     ResolveClientIPWithXRI。
+//     改写自己的客户端 IP（pkg#106）。需要采信 X-Real-IP 的部署请先用
+//     NewTrustedProxySet 构造集合，再走 ResolveClientIPWithSetAndXRI。
 //   - 裸 IP 形态的可信代理条目现在生效（此前被静默忽略，pkg#104）。
 //   - 候选值带端口时归一为裸 IP；非法候选值不再进入返回值。
 //
@@ -197,18 +196,6 @@ func ResolveClientIP(remote, xff string, trustedProxies []string) string {
 	return resolveClientIP(remote, xff, "", nets)
 }
 
-// ResolveClientIPWithXRI 在 ResolveClientIP 的基础上**额外**采信 X-Real-IP。
-//
-// 仅在部署形态能保证「可信代理会覆写（而非追加/透传）X-Real-IP」时使用——
-// 例如 nginx 的 proxy_set_header X-Real-IP $remote_addr（覆写语义）。
-// 若可信代理只是透传客户端自带的 X-Real-IP，本函数等同于把客户端 IP 的决定权
-// 交给客户端：限流/锁定计数桶可被绕过，审计与访问日志的来源 IP 可被改写
-// （pkg#106）。
-func ResolveClientIPWithXRI(remote, xff, xri string, trustedProxies []string) string {
-	nets, _ := trustedProxyNetworks(trustedProxies, false)
-	return resolveClientIP(remote, xff, xri, nets)
-}
-
 // ResolveClientIPWithSet 用预解析的可信代理集合解析客户端 IP（热路径形态）。
 //
 // 与 ResolveClientIP 的采信规则逐字相同，差别只有一处：清单在构造期解析一次，
@@ -219,8 +206,10 @@ func ResolveClientIPWithSet(remote, xff string, set *TrustedProxySet) string {
 
 // ResolveClientIPWithSetAndXRI 是 ResolveClientIPWithSet 与 X-Real-IP 采信的组合。
 //
-// 与 ResolveClientIPWithXRI 同样的前置条件：可信代理必须覆写 X-Real-IP，
-// 否则客户端可任意改写自己的客户端 IP（pkg#106）。
+// 仅在部署形态能保证「可信代理会覆写（而非追加/透传）X-Real-IP」时使用——
+// 例如 nginx 的 proxy_set_header X-Real-IP $remote_addr（覆写语义）。可信代理
+// 若只是透传客户端自带的 X-Real-IP，本函数等同于把客户端 IP 的决定权交给
+// 客户端：限流/锁定计数桶可被绕过，审计与访问日志的来源 IP 可被改写（pkg#106）。
 func ResolveClientIPWithSetAndXRI(remote, xff, xri string, set *TrustedProxySet) string {
 	return resolveClientIP(remote, xff, xri, set.networks())
 }
@@ -316,55 +305,4 @@ func containsIP(nets []*net.IPNet, ipStr string) bool {
 		}
 	}
 	return false
-}
-
-// ===== 客户端 IP 解析（net/http 适配层）=====
-
-// GetClientIP 从 HTTP 请求中提取真实客户端 IP。
-// 优先级：X-Forwarded-For（仅当请求来自可信代理时） > RemoteAddr。
-//
-// ⚠️ 本函数**不采信 X-Real-IP**——单跳头无法区分「代理写的」与「客户端自带的」，
-// 网关默认透传客户端自带的该头，采信它等于把客户端 IP 的决定权交给客户端
-// （pkg#106）。确实需要时用 GetClientIPWithXRI。
-//
-// 安全说明：默认只信任内网代理（10/8, 172.16/12, 192.168/16, 127/8）。
-// 如果部署在公网代理后面（如 Cloudflare），需要通过 GetClientIPWithProxies 指定可信代理列表。
-func GetClientIP(r *http.Request) string {
-	return ResolveClientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), defaultTrustedProxies)
-}
-
-// GetClientIPWithProxies 从 HTTP 请求中提取真实客户端 IP，指定可信代理清单。
-// 只有当 RemoteAddr 属于可信代理时，才信任 X-Forwarded-For。
-// trustedProxies 为 nil 或空时，只使用 RemoteAddr。
-//
-// ⚠️ 本函数**不采信 X-Real-IP**（同 GetClientIP）。
-//
-// 本函数是 net/http 适配层，算法本体在 ResolveClientIP（非 net/http 框架也可复用）。
-func GetClientIPWithProxies(r *http.Request, trustedProxies []string) string {
-	return ResolveClientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), trustedProxies)
-}
-
-// GetClientIPWithXRI 在 GetClientIP 的基础上额外采信 X-Real-IP。
-//
-// 仅在可信代理会**覆写** X-Real-IP 时使用（否则客户端可任意改写自己的客户端 IP，
-// pkg#106）。
-func GetClientIPWithXRI(r *http.Request) string {
-	return ResolveClientIPWithXRI(
-		r.RemoteAddr,
-		r.Header.Get("X-Forwarded-For"),
-		r.Header.Get("X-Real-IP"),
-		defaultTrustedProxies,
-	)
-}
-
-// GetClientIPWithProxiesAndXRI 指定可信代理清单并额外采信 X-Real-IP。
-//
-// 前置条件同 GetClientIPWithXRI：可信代理必须覆写 X-Real-IP。
-func GetClientIPWithProxiesAndXRI(r *http.Request, trustedProxies []string) string {
-	return ResolveClientIPWithXRI(
-		r.RemoteAddr,
-		r.Header.Get("X-Forwarded-For"),
-		r.Header.Get("X-Real-IP"),
-		trustedProxies,
-	)
 }
