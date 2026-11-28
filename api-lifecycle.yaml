@@ -227,3 +227,25 @@ packages:
     level: Experimental
     since: v0.61.0
     reason: cache 的契约测试套件（Run 真实时间 + RunWithClock 假时钟确定性 TTL 边界），实测消费方 3 个仓（6 处 import；oekit/redisx 3 处、oekit/data 2 处、yi-nology/go-git-platform 1 处）。是对下游实现方的验收依据，但套件随场景扩展、接口面仍在长——测试件不必背兼容承诺，先标 Experimental。
+
+# ── symbol 级退役登记（2026-11-28 治理审计）──
+# 与 packages 段的分工：packages 给包定级（level 必填）；symbols 段只登记
+# **单个符号的退役**——源码里有 // Deprecated: 标记就必须在此注册移除计划
+# （since/reason/replacement 三件套），门禁双向判：标记↔登记缺一即红。
+# 不设 level：// Deprecated: 标记本身就是退役信号，两处设 = 两个事实源。
+symbols:
+  - pkg: slicex
+    symbol: Contains
+    since: v0.53.0
+    reason: 已委托 stdlib slices.Contains（#536d），语义完全一致；零调用方迁移成本（签名同形）。保留仅为既有调用方兼容，移除计划见本条登记。
+    replacement: stdlib:slices.Contains
+  - pkg: slicex
+    symbol: Index
+    since: v0.53.0
+    reason: 已委托 stdlib slices.Index（#536d），语义完全一致；零调用方迁移成本（签名同形）。保留仅为既有调用方兼容，移除计划见本条登记。
+    replacement: stdlib:slices.Index
+  - pkg: slicex
+    symbol: Chunk
+    since: v0.53.0
+    reason: 已委托 stdlib slices.Chunk + slices.Collect（#536d）——stdlib 返回迭代器（Go 1.23），本符号返回切片且 n<1 返回 nil（stdlib 是 panic），委托前拦截保持兼容面；移除前需确认调用方已迁移迭代器形态。
+    replacement: stdlib:slices.Chunk
