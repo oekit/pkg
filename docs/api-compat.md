@@ -97,6 +97,25 @@ Experimental / Deprecated 生效；Stable 的兑现方式是**先降级**，降�
 | `reason` | 定级理由，每条必填——没有理由的承诺无从复核 |
 | `replacement` | 仅 Deprecated 条目可带；形态 `github.com/oekit/pkg/<包>.<符号>`，且该符号必须真实存在（门禁校验） |
 
+## symbol 级退役登记（symbols 段，2026-11-28 起）
+
+包级 `packages` 段给**包**定级；`symbols` 段登记**单个符号的退役**——
+源码里出现 `// Deprecated:` 标记，就必须在清单里注册移除计划，否则 CI 判红
+（门禁双向判：标记 ↔ 登记缺一即红，selftest 有 10 个变异用例钉住）。
+
+| 字段 | 含义 |
+|---|---|
+| `pkg` + `symbol` | 退役符号所在包与导出符号名（唯一键） |
+| `since` | `// Deprecated:` 标记自哪一版起在场（消费者视角：从哪个版本开始该换用法了） |
+| `reason` | 退役理由，每条必填——委托给了谁、语义是否完全一致、还有什么迁移成本 |
+| `replacement` | 迁移指向，两形态：`github.com/oekit/pkg/<包>.<符号>`（本仓，门禁验符号存在）或 `stdlib:<小写包>.<导出符号>`（标准库，形态校验） |
+
+**不设 `level`**：`// Deprecated:` 标记本身就是退役信号，两处设 = 两个事实源。
+
+**移除纪律**：登记不等于立即删除——删除仍只发生在 minor 版本边界 +
+CHANGELOG BREAKING 标注（见下），且移除前应确认 `reason` 里记的迁移成本
+已清（如 Chunk 的迭代器形态差异需调用方先迁移）。
+
 ## 晋升流程（Experimental → Stable）
 
 1. 清单里该包的 `level` 改 Stable，`since` 记**当前级别生效的版本**，
