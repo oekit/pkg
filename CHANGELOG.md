@@ -2,6 +2,12 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.62.0] — 2026-11-29
+
+- refactor(convert)!: 删除 5 个零调用方的 client-IP 死面（#617）——GetClientIP / GetClientIPWithProxies / GetClientIPWithXRI / GetClientIPWithProxiesAndXRI 与 ResolveClientIPWithXRI 全仓 0 生产调用方（活路径是 Set 形态 ResolveClientIPWithSet*，hertz/clientip 消费）；net/http 适配半边整层退役，client-IP 矩阵 8 函数收敛到 3。BREAKING 迁移：GetClientIP*(r, ...) → ResolveClientIPWithSet*(r, ClientIPSet{...})（见 hertz/clientip）。
+
+关联问题单：pkg#617。
+
 ## [v0.61.5] — 2026-11-26
 
 - 修(procx): Windows 编译修复——procCloseHandle.Call 三值赋值 / errors.Join→Append（org 一套 errors 包纪律）/ stdlib errors 误 import。该文件自 procx 收编（#592）起只在 windows 构建面编译，本仓 CI 不跑 GOOS=windows ⇒ 静默存在至今；kernel 的 crossbuild 门禁（GOOS=windows）是第一个踩中它的门禁。api 零变化（patch）。
