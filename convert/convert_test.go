@@ -1,8 +1,6 @@
 package convert
 
 import (
-	"context"
-	"net/http/httptest"
 	"testing"
 )
 
@@ -92,109 +90,5 @@ func TestConvertStruct(t *testing.T) {
 	}
 	if dst.City != "beijing" {
 		t.Error("expected city preserved")
-	}
-}
-
-func TestGetClientIP_XForwardedFor(t *testing.T) {
-	// XFF 语义：每个代理把上一跳追加到右端。RemoteAddr=10.0.0.1（可信）时，
-	// 5.6.7.8 是代理亲眼所见的前一跳（真实客户端），而最左端的 1.2.3.4 是
-	// 由非可信的 5.6.7.8 自行声称的（可伪造）。取最右侧非可信 IP。
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "10.0.0.1:1234" // 可信代理
-	r.Header.Set("X-Forwarded-For", "1.2.3.4, 5.6.7.8")
-	ip := GetClientIP(r)
-	if ip != "5.6.7.8" {
-		t.Errorf("expected 5.6.7.8 (rightmost non-trusted), got %s", ip)
-	}
-}
-
-// TestGetClientIP_XRealIP 钉住默认形态**不采信 X-Real-IP**（pkg#106）。
-//
-// X-Real-IP 是单跳头，HTTP 头本身无法区分「代理写的」与「客户端自带的」——
-// 大量网关（Envoy / Higress / Traefik）默认不写该头但会原样透传客户端自带的，
-// 于是默认采信它等于把客户端 IP 的决定权交给客户端：限流/锁定计数桶可被绕过、
-// 审计与访问日志的来源 IP 可被改写。XFF 那条路径有右向左可信链保护，XRI 没有，
-// 两条路径信任强度不对等。
-//
-// 原用例编码的是「默认采信 XRI」的旧语义（v0.25.2 及之前），随语义变更改写。
-func TestGetClientIP_XRealIP(t *testing.T) {
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "10.0.0.1:1234" // 可信代理
-	r.Header.Set("X-Real-IP", "9.8.7.6")
-	ip := GetClientIP(r)
-	if ip != "10.0.0.1" {
-		t.Errorf("expected 10.0.0.1 (X-Real-IP must not be trusted by default), got %s", ip)
-	}
-}
-
-// TestGetClientIPWithXRI 钉住显式开启后的形态：此时才采信 X-Real-IP。
-func TestGetClientIPWithXRI(t *testing.T) {
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "10.0.0.1:1234" // 可信代理
-	r.Header.Set("X-Real-IP", "9.8.7.6")
-	ip := GetClientIPWithXRI(r)
-	if ip != "9.8.7.6" {
-		t.Errorf("expected 9.8.7.6, got %s", ip)
-	}
-}
-
-func TestGetClientIP_RemoteAddr(t *testing.T) {
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	ip := GetClientIP(r)
-	if ip == "" {
-		t.Error("expected non-empty IP")
-	}
-}
-
-func TestGetClientIP_UntrustedProxy(t *testing.T) {
-	// RemoteAddr 不在可信代理列表中，X-Forwarded-For 应被忽略
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "203.0.113.1:1234" // 公网 IP，不是可信代理
-	r.Header.Set("X-Forwarded-For", "1.2.3.4")
-	ip := GetClientIP(r)
-	if ip != "203.0.113.1" {
-		t.Errorf("expected 203.0.113.1 (untrusted proxy ignored), got %s", ip)
-	}
-}
-
-func TestGetClientIP_IPv6Loopback(t *testing.T) {
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "[::1]:1234" // IPv6 回环，可信代理
-	r.Header.Set("X-Forwarded-For", "2001:db8::1")
-	ip := GetClientIP(r)
-	if ip != "2001:db8::1" {
-		t.Errorf("expected 2001:db8::1, got %s", ip)
-	}
-}
-
-func TestGetClientIP_XForwardedFor_AllProxies(t *testing.T) {
-	// X-Forwarded-For 中所有 IP 都是可信代理，应返回第一个
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "10.0.0.1:1234"
-	r.Header.Set("X-Forwarded-For", "10.0.0.2, 10.0.0.3")
-	ip := GetClientIP(r)
-	if ip != "10.0.0.2" {
-		t.Errorf("expected 10.0.0.2, got %s", ip)
-	}
-}
-
-func TestGetClientIPWithProxies_Custom(t *testing.T) {
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "203.0.113.1:1234" // 自定义可信代理
-	r.Header.Set("X-Forwarded-For", "1.2.3.4")
-	ip := GetClientIPWithProxies(r, []string{"203.0.113.0/24"})
-	if ip != "1.2.3.4" {
-		t.Errorf("expected 1.2.3.4, got %s", ip)
-	}
-}
-
-func TestGetClientIPWithProxies_Nil(t *testing.T) {
-	// nil 可信代理列表，应只使用 RemoteAddr
-	r := httptest.NewRequestWithContext(context.Background(), "GET", "/", nil)
-	r.RemoteAddr = "10.0.0.1:1234"
-	r.Header.Set("X-Forwarded-For", "1.2.3.4")
-	ip := GetClientIPWithProxies(r, nil)
-	if ip != "10.0.0.1" {
-		t.Errorf("expected 10.0.0.1 (nil proxies = ignore headers), got %s", ip)
 	}
 }

@@ -1,7 +1,6 @@
 package convert
 
 import (
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -10,7 +9,7 @@ import (
 // 伪造 XFF / 全链路可信 / 无可信代理 / IPv6 / 裸 IP 对端 / 候选值非法 / 端口归一。
 //
 // ⚠️ 默认形态**不采信 X-Real-IP**（pkg#106）——XRI 相关用例在
-// TestResolveClientIPWithXRI 里单独覆盖。
+// TestResolveClientIPWithSetAndXRI 里单独覆盖。
 func TestResolveClientIP(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -170,8 +169,9 @@ func TestResolveClientIP_IgnoresXRealIP(t *testing.T) {
 	}
 }
 
-// TestResolveClientIPWithXRI 覆盖显式开启 X-Real-IP 采信的形态。
-func TestResolveClientIPWithXRI(t *testing.T) {
+// TestResolveClientIPWithSetAndXRI 覆盖显式开启 X-Real-IP 采信的形态（集合形态，
+// 即 XRI 采信的唯一入口）。
+func TestResolveClientIPWithSetAndXRI(t *testing.T) {
 	cases := []struct {
 		name    string
 		remote  string
@@ -221,11 +221,28 @@ func TestResolveClientIPWithXRI(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ResolveClientIPWithXRI(tc.remote, tc.xff, tc.xri, tc.trusted); got != tc.want {
-				t.Errorf("ResolveClientIPWithXRI(%q, %q, %q) = %q, want %q",
+			set, err := NewTrustedProxySet(tc.trusted)
+			if err != nil {
+				t.Fatalf("NewTrustedProxySet: %v", err)
+			}
+			if got := ResolveClientIPWithSetAndXRI(tc.remote, tc.xff, tc.xri, set); got != tc.want {
+				t.Errorf("ResolveClientIPWithSetAndXRI(%q, %q, %q) = %q, want %q",
 					tc.remote, tc.xff, tc.xri, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResolveClientIPWithSet_IPv6LoopbackTrusted 钉住 IPv6 回环（::1/128 在默认
+// 清单内）作为可信代理时采信其 XFF——原 net/http 适配层用例迁移到集合形态。
+func TestResolveClientIPWithSet_IPv6LoopbackTrusted(t *testing.T) {
+	set, err := NewTrustedProxySet(DefaultTrustedProxies())
+	if err != nil {
+		t.Fatalf("NewTrustedProxySet: %v", err)
+	}
+	got := ResolveClientIPWithSet("[::1]:1234", "2001:db8::1", set)
+	if got != "2001:db8::1" {
+		t.Errorf("ResolveClientIPWithSet = %q, want 2001:db8::1 (::1 is a trusted proxy by default)", got)
 	}
 }
 
@@ -304,54 +321,8 @@ func TestResolveClientIPWithSet_NilSet(t *testing.T) {
 	}
 }
 
-// TestGetClientIPWithProxies_MatchesResolveClientIP 钉住 net/http 适配层与纯函数
-// 逐字一致——适配层只是把请求拆成三个入参，采信判定只有一处实现。
-// 纯函数新增后若有人改了两边任一处的判定，这里即红。
-func TestGetClientIPWithProxies_MatchesResolveClientIP(t *testing.T) {
-	cases := []struct {
-		name    string
-		remote  string
-		xff     string
-		xri     string
-		trusted []string
-	}{
-		{name: "直连不可信", remote: "5.6.7.8:9999", xff: "9.9.9.9"},
-		{name: "伪造 XFF", remote: "10.0.0.2:12345", xff: "9.9.9.9, 1.2.3.4, 10.0.0.1"},
-		{name: "全链路可信", remote: "10.0.0.2:12345", xff: "10.0.0.0, 10.0.0.1"},
-		{name: "仅 X-Real-IP", remote: "10.0.0.2:12345", xri: "1.2.3.4"},
-		{name: "无可信代理", remote: "10.0.0.2:12345", xff: "1.2.3.4", trusted: nil},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest("GET", "/", nil)
-			r.RemoteAddr = tc.remote
-			if tc.xff != "" {
-				r.Header.Set("X-Forwarded-For", tc.xff)
-			}
-			if tc.xri != "" {
-				r.Header.Set("X-Real-IP", tc.xri)
-			}
-			trusted := tc.trusted
-			if trusted == nil && tc.name != "无可信代理" {
-				trusted = defaultTrustedProxies
-			}
-
-			want := ResolveClientIP(tc.remote, tc.xff, trusted)
-			if got := GetClientIPWithProxies(r, trusted); got != want {
-				t.Errorf("GetClientIPWithProxies = %q, want %q (must match ResolveClientIP)", got, want)
-			}
-
-			wantXRI := ResolveClientIPWithXRI(tc.remote, tc.xff, tc.xri, trusted)
-			if got := GetClientIPWithProxiesAndXRI(r, trusted); got != wantXRI {
-				t.Errorf("GetClientIPWithProxiesAndXRI = %q, want %q (must match ResolveClientIPWithXRI)", got, wantXRI)
-			}
-		})
-	}
-}
-
 // TestDefaultTrustedProxies_ReturnsCopy 钉住返回的是副本：调用方改写返回值
-// 不得改变本包 GetClientIP 的判定口径。
+// 不得改变本包默认清单的判定口径。
 func TestDefaultTrustedProxies_ReturnsCopy(t *testing.T) {
 	first := DefaultTrustedProxies()
 	if len(first) == 0 {
