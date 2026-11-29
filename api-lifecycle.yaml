@@ -183,6 +183,10 @@ packages:
     level: Experimental
     since: v0.57.0
     reason: 快照式订阅表的唯一实现（pii/guardset/eventbus/netguard 共用）。判据面（copy-on-write 发布 / 句柄单调 / 通知在锁外 / 回调 panic 隔离）是并发正确性承诺，但并发数据结构本身仍会改。实测消费方 2 个仓（4 处 import；yi-nology/goagent-kernel 的 eventbus/durable.go、guardset/assembly.go、guardset/assembly_subscribe.go 与 oagentkit/guardx 的 netguard/subscribe.go）。
+  - pkg: gosafe
+    level: Experimental
+    since: v0.64.0
+    reason: 最小安全 goroutine 运行器（panic recover 记日志不带上抛）。2026-11-30 深挖审计收编：pkg/cache 与 timertask 两份逐字同构的最小实现归一于此外，供「依赖纪律不允许引 concurrency/async」的仓共用；富需求（panic handler 链/任务标签）仍归 concurrency/async。出口 slog.Default().Error 固定，未来若参数化出口属 breaking（Experimental 期可改）。
   - pkg: canon
     level: Experimental
     since: v0.61.0
