@@ -4,11 +4,11 @@ import (
 	"container/list"
 	"context"
 	"log/slog"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/oekit/pkg/gosafe"
 	"github.com/oekit/pkg/internal/logkv"
 )
 
@@ -25,18 +25,11 @@ func cacheLogger() *slog.Logger {
 	return slog.Default().With("component", "cache")
 }
 
-// goSafe pkg 内联的安全 goroutine：panic 被 recover 记日志，不带上抛。
-// pkg 是最底层模块（零内部依赖），不能引 concurrency/async，故自带最小实现。
-func goSafe(fn func()) {
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				cacheLogger().Error("panic recovered", "panic", r, "stack", string(debug.Stack()))
-			}
-		}()
-		fn()
-	}()
-}
+// goSafe 仓内安全 goroutine：委托 pkg/gosafe 单源（2026-11-30 深挖审计
+// 收编，pkg#628——本包内联版与 timertask/internal/gosafe 逐字同构归一）。
+// panic 出口走 gosafe 的 slog.Default 全局形态；本包的 cacheLogger 出口
+// 保留给自身日志（两边语义：panic 记全局、业务记组件）。
+func goSafe(fn func()) { gosafe.Go(fn) }
 
 // defaultNullTTL 是 NullTTL 未设置（0）时的空值缓存默认 TTL。
 // redis 子包的 RedisCache 与 LocalCache 保持一致的空值缓存默认语义。
