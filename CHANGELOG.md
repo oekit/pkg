@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 - **BREAKING**（refactor）：删除 pkg/config 包残壳（治理审计「配置双轨」项终裁，PR #630）——v0.64.0 已裁 Load/Redact/LoadOption 死面（#629/#632）；本版随 core#270（标量解析 setFromString/durationType 下沉 core/config 包内私有）摘除最后消费方，`DurationType`/`SetFromString` 机制点随之退役，config/ 整包删除。迁移：配置解析用 github.com/oekit/core/config。
+- refactor：cache 装饰器与 container 队列的 Close 契约补强（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽）。签名变化 **BREAKING**：`container.Queue.Close` 从 `Close()` 改为 `Close(ctx context.Context) error`（关闭即唤醒阻塞 Take、不等待排空，语义不变，错误恒 nil；仓内调用点已同步）。行为补强（签名不变）：`cache.SingleFlightCache.Close` / `cache.SingleValue.Close` 方法体收编 sync.Once——此前幂等性完全押在被委托方（装饰器对任意 inner 静态判不出守卫），现在装饰器自身保证「重复 Close 只下探一次」，重复调用行为等价（内层本就 Once）。迁移：`q.Close()` → `q.Close(ctx)`（无业务 ctx 用 context.Background()）。
+
+- feat(timex): 新增 Clock 统一时钟抽象（Now/Since/After/NewTimer/NewTicker + SystemClock 直通实现；Timer/Ticker 与 stdlib 逐字同形——C 为只读通道字段、Stop/Reset 语义对齐，`time.After/NewTimer/NewTicker` 调用点可机械替换）+ 新子包 `timex/clocktest`（FakeClock：Clock 全同形 + Advance/AdvanceAll/BlockUntil，mu + sync.Cond 等待面，Advance 同步唤醒等待者、不含 sleep）。测试债 foundation：全矩阵两套互不兼容 FakeClock（pkg/cache/cachetest 拉模式 vs timertask/local 推模式）的收敛基座；纯新增零签名变更，Stable 线内 additive，pkg 仓零第三方依赖纪律不变。
+
 ## [v0.64.0] — 2026-11-30
 
 - - feat: 三原语收编 pkg 单源（#628）——`timex.AddJitter`（饱和加法抖动，rand/v2；此前 concurrency/retry 与 pkg/httpjson 逐字双生 + httpx 内联第三份）、`contextx.IsCancellation`（取消判定单源，errors.Is 解包透传；此前 workflow≡k8s 逐字双生 + 2 内联）、`convert.HostOnly` 导出（host:port 拆 host，此前 3 份）、新包 `gosafe`（Experimental，最小安全 goroutine 运行器；此前 pkg/cache 与 timertask 两份逐字同构）。全部加法零既有符号变化，消费方迁移随各仓 PR。
