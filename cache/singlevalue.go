@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"sync"
+
 	"context"
 	"time"
 
@@ -81,8 +83,9 @@ type SingleValueConfig[T any] struct {
 // null marker / 未配置 Source 且缓存为空）时 Get 返回 ErrNoValue——
 // 单值形态没有 key，「无值」经哨兵错误表达，兜底值由调用方决定。
 type SingleValue[T any] struct {
-	local *LocalCache[T]
-	inner *SingleFlightCache[T]
+	local     *LocalCache[T]
+	inner     *SingleFlightCache[T]
+	closeOnce sync.Once // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
 }
 
 // NewSingleValue 创建单值缓存。
@@ -176,9 +179,13 @@ func (sv *SingleValue[T]) Stats() Stats {
 }
 
 // Close 停止后台清扫 goroutine（未开 NoBackgroundSweep 时构造启动的那个）。
-// 幂等，可安全重复调用。
+// 幂等，可安全重复调用——组件自身 sync.Once（仓规「Close + sync.Once」守卫
+// 落在装饰器方法体，2026-11-28 治理波 B1 契约燃尽；LocalCache.Close 内部
+// 亦有 closeOnce，双层守卫行为等价）。
 func (sv *SingleValue[T]) Close(ctx context.Context) error {
-	return sv.local.Close(ctx)
+	var err error
+	sv.closeOnce.Do(func() { err = sv.local.Close(ctx) })
+	return err
 }
 
 // 编译期能力契约：SingleValue 具备观测计数能力（pkg#76）。
