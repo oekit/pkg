@@ -218,7 +218,7 @@ func ResolveClientIPWithSetAndXRI(remote, xff, xri string, set *TrustedProxySet)
 //
 // xri 为空串表示不采信 X-Real-IP。
 func resolveClientIP(remote, xff, xri string, trusted []*net.IPNet) string {
-	remoteIP := hostOnly(remote)
+	remoteIP := HostOnly(remote)
 
 	if len(trusted) == 0 || !containsIP(trusted, remoteIP) {
 		return remoteIP
@@ -277,16 +277,22 @@ func normalizeIP(value string) string {
 	if value == "" {
 		return ""
 	}
-	ip := net.ParseIP(hostOnly(value))
+	ip := net.ParseIP(HostOnly(value))
 	if ip == nil {
 		return ""
 	}
 	return ip.String()
 }
 
-// hostOnly 从 "ip:port" 形态的地址取 IP 部分；解析不出端口时按原样返回
-// （裸 IP 形态，含 IPv6 的 "::1" —— SplitHostPort 对其报 "too many colons"）。
-func hostOnly(addr string) string {
+// HostOnly 从 "host:port" 形态的地址取 host 部分；SplitHostPort 解析失败
+// 时按原样返回整串（裸 IP/主机名形态，含 IPv6 的 "::1" —— SplitHostPort
+// 对其报 "too many colons"）。不校验 host 是否合法 IP：那是调用方的契约
+// （本包内部消费点 ParseIP 前置即此形态）。
+//
+// 2026-11-30 深挖审计收编导出：同型 4 行逻辑此前三份——本包私有 +
+// middleware/ratelimit.go:331 命名函数 + middleware/auditlog.go:568 内联，
+// 三处注释互指同一口径。
+func HostOnly(addr string) string {
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return host
 	}
