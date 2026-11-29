@@ -2,6 +2,11 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.64.0] — 2026-11-30
+
+- - feat: 三原语收编 pkg 单源（#628）——`timex.AddJitter`（饱和加法抖动，rand/v2；此前 concurrency/retry 与 pkg/httpjson 逐字双生 + httpx 内联第三份）、`contextx.IsCancellation`（取消判定单源，errors.Is 解包透传；此前 workflow≡k8s 逐字双生 + 2 内联）、`convert.HostOnly` 导出（host:port 拆 host，此前 3 份）、新包 `gosafe`（Experimental，最小安全 goroutine 运行器；此前 pkg/cache 与 timertask 两份逐字同构）。全部加法零既有符号变化，消费方迁移随各仓 PR。
+- refactor(config)!: **BREAKING** 删 `Load`/`Redact`/`LoadOption` 家族与自研 YAML 子集解析器（#629，D2 配置双轨最后一裁）——全矩阵 0 调用方，配置加载单源归 core/config；保留 `DurationType`/`SetFromString` 标量机制点（core#129）并新增直测。零迁移成本。
+
 ## [v0.63.0] — 2026-11-30
 
 - feat(sse): Responder 新增 Heartbeat()/HeartbeatComment() 配置读回接口 + DefaultHeartbeatComment 常量导出（#625，PR #626）——传输适配层（hertz/sse 薄壳化，hertz#409）的装配缝：壳层委托装配后读回生效配置对齐行为；纯新增零签名变更。doc.go 修正「hertz/sse 已确立地盘」的过时措辞为薄壳关系。
