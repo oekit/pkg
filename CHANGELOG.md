@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [Unreleased]
+
+- **BREAKING**（refactor）：删除 pkg/config 包（治理审计「配置双轨」项）——手写 YAML 子集 Load/Redact 面全矩阵零调用方；SetFromString/DurationType 已下沉 core/config 包内私有（core 仓同波 PR）。迁移：配置解析用 github.com/oekit/core/config。
+
 ## [v0.63.0] — 2026-11-30
 
 - feat(sse): Responder 新增 Heartbeat()/HeartbeatComment() 配置读回接口 + DefaultHeartbeatComment 常量导出（#625，PR #626）——传输适配层（hertz/sse 薄壳化，hertz#409）的装配缝：壳层委托装配后读回生效配置对齐行为；纯新增零签名变更。doc.go 修正「hertz/sse 已确立地盘」的过时措辞为薄壳关系。
