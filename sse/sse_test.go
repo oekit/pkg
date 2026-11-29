@@ -660,3 +660,28 @@ func TestReplaySinceDefensiveFilter(t *testing.T) {
 		t.Fatalf("空窗口应无事件且游标 9，got %+v / %d", empty, cur2.Last())
 	}
 }
+
+// TestResponderHeartbeatConfigReadback 契约（2026-11-29 收编）：传输适配层
+// 经 [Responder.Heartbeat]/[Responder.HeartbeatComment] 读回选项应用后的
+// 同一份心跳配置——缺省值与 With* 覆盖值都必须如实读出（hertz/sse 装配
+// 以此驱动自己的写帧/心跳循环，本读出面是跨传输单源的接缝）。
+func TestResponderHeartbeatConfigReadback(t *testing.T) {
+	hub := NewHub()
+	replay := ReplayFunc(func(uint64) []Event { return nil })
+
+	r := NewResponder(hub, replay)
+	if got := r.Heartbeat(); got != DefaultHeartbeat {
+		t.Fatalf("缺省 Heartbeat = %v，应为 %v", got, DefaultHeartbeat)
+	}
+	if got := r.HeartbeatComment(); got != DefaultHeartbeatComment {
+		t.Fatalf("缺省 HeartbeatComment = %q，应为 %q", got, DefaultHeartbeatComment)
+	}
+
+	r2 := NewResponder(hub, replay, WithHeartbeat(time.Second), WithHeartbeatComment(": ping"))
+	if got := r2.Heartbeat(); got != time.Second {
+		t.Fatalf("覆盖 Heartbeat = %v，应为 1s", got)
+	}
+	if got := r2.HeartbeatComment(); got != ": ping" {
+		t.Fatalf("覆盖 HeartbeatComment = %q，应为 \": ping\"", got)
+	}
+}
