@@ -2,6 +2,12 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.63.0] — 2026-11-30
+
+- feat(sse): Responder 新增 Heartbeat()/HeartbeatComment() 配置读回接口 + DefaultHeartbeatComment 常量导出（#625，PR #626）——传输适配层（hertz/sse 薄壳化，hertz#409）的装配缝：壳层委托装配后读回生效配置对齐行为；纯新增零签名变更。doc.go 修正「hertz/sse 已确立地盘」的过时措辞为薄壳关系。
+
+关联问题单：pkg#625。
+
 ## [v0.62.0] — 2026-11-29
 
 - refactor(convert)!: 删除 5 个零调用方的 client-IP 死面（#617）——GetClientIP / GetClientIPWithProxies / GetClientIPWithXRI / GetClientIPWithProxiesAndXRI 与 ResolveClientIPWithXRI 全仓 0 生产调用方（活路径是 Set 形态 ResolveClientIPWithSet*，hertz/clientip 消费）；net/http 适配半边整层退役，client-IP 矩阵 8 函数收敛到 3。BREAKING 迁移：GetClientIP*(r, ...) → ResolveClientIPWithSet*(r, ClientIPSet{...})（见 hertz/clientip）。
