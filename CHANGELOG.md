@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [Unreleased]
+
+- refactor：cache 装饰器与 container 队列的 Close 契约补强（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽）。签名变化 **BREAKING**：`container.Queue.Close` 从 `Close()` 改为 `Close(ctx context.Context) error`（关闭即唤醒阻塞 Take、不等待排空，语义不变，错误恒 nil；仓内调用点已同步）。行为补强（签名不变）：`cache.SingleFlightCache.Close` / `cache.SingleValue.Close` 方法体收编 sync.Once——此前幂等性完全押在被委托方（装饰器对任意 inner 静态判不出守卫），现在装饰器自身保证「重复 Close 只下探一次」，重复调用行为等价（内层本就 Once）。迁移：`q.Close()` → `q.Close(ctx)`（无业务 ctx 用 context.Background()）。
+
 ## [v0.63.0] — 2026-11-30
 
 - feat(sse): Responder 新增 Heartbeat()/HeartbeatComment() 配置读回接口 + DefaultHeartbeatComment 常量导出（#625，PR #626）——传输适配层（hertz/sse 薄壳化，hertz#409）的装配缝：壳层委托装配后读回生效配置对齐行为；纯新增零签名变更。doc.go 修正「hertz/sse 已确立地盘」的过时措辞为薄壳关系。
