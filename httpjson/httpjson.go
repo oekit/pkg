@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"strings"
@@ -422,14 +421,11 @@ func exponentialDelay(base time.Duration, attempt int, maxDelay time.Duration) t
 //
 // 「delay + 抖动」本身也会溢出：delay 接近 MaxInt64 时相加得到负 duration
 // → time.After(负数) 立刻返回 → 退避形同虚设（与 #45 的溢出路径同源）。
+//
+// 实现单源委托 timex.AddJitter（2026-11-30 深挖审计收编，pkg#628：与
+// concurrency/retry 的逐字双生 + httpx 手写内联三份归一）。
 func addJitter(delay time.Duration, n int64) time.Duration {
-	if n <= 0 {
-		return delay
-	}
-	if delay > time.Duration(math.MaxInt64)-time.Duration(n-1) {
-		return time.Duration(math.MaxInt64)
-	}
-	return delay + time.Duration(rand.Int64N(n))
+	return timex.AddJitter(delay, n)
 }
 
 // retryable 判定一次错误是否值得重试：自定义判定优先；缺省网络超时/5xx/429
