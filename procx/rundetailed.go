@@ -247,6 +247,25 @@ func noteTruncated(out string, truncated bool, limit int, stream string) string 
 	return out + fmt.Sprintf("\n…（%s 超过 %d 字节上限，已截断）", stream, limit)
 }
 
+// Executor 执行面的可换缝：本地进程组执行（缺省）与远程执行（沙箱服务等）
+// 共享同一请求/结果形状。**本包只认协议，不认实现**（pkg 零第三方依赖红线）
+// ——远程实现由宿主提供（如 OpenSandbox 沙箱执行器），本包不引任何客户端。
+//
+// 实现契约（与本地执行同源，缺一即在消费侧语义分叉）：
+//
+//   - 超时/被取消分别返回 ErrTimeout/ErrCanceled（errors.Is 可判）；
+//   - 非零退出返回 error（含 stderr 尾巴）且 RunResult.ExitCode 一并携带；
+//   - 截断事实走 StdoutTruncated/StderrTruncated 布尔（不靠文案）；
+//   - OnLine 逐行补发一次（顺序不乱）：调用方的流式解析判据挂在它上面；
+//     回调 panic 须自行收编（与 lineWriter 同纪律——不得反噬宿主进程）。
+//     远程执行面的补发时点不保证「读取中」（常见为执行结束后按序补发），
+//     流式**体验**可降级，逐行一次的**判据**不许缺。
+type Executor interface {
+	// Exec 执行一次外部命令。req 已由 RunDetailed 归一（Timeout 缺省已补、
+	// Env 已按 ChildEnv 白名单解析为实值 K=V）。
+	Exec(ctx context.Context, req RunRequest) (RunResult, error)
+}
+
 // RunRequest 独立进程执行请求（RunDetailed 执行族）：只要进程组托管纪律的
 // 调用方使用（acpx 各 CLI agent 适配器经 acpx.runCLI 复用同一纪律）。
 type RunRequest struct {
@@ -270,6 +289,9 @@ type RunRequest struct {
 	// Stdin 可选：启动后写入子进程 stdin 并关闭（hookx 等交互式协议用）。
 	// 子进程不读 stdin 提前退出时写入失败静默容忍（printf 类命令无害）。
 	Stdin []byte
+	// Executor 可换执行面（nil = 本地进程组执行，缺省；契约见 Executor）。
+	// 沙箱/远程执行面由宿主注入——本包零第三方依赖，只认协议不认实现。
+	Executor Executor
 }
 
 // RunResult 结构化执行结果（procx#92）：截断事实与 stdout/stderr 尾部的
@@ -307,7 +329,13 @@ func RunDetailed(ctx context.Context, req RunRequest) (RunResult, error) {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	return execCLI(ctx, req.Dir, req.Argv, ChildEnv(req.Env), timeout, req.OnLine, req.MaxStdout, req.Stdin)
+	req.Timeout = timeout
+	env := ChildEnv(req.Env)
+	if req.Executor != nil {
+		req.Env = env
+		return req.Executor.Exec(ctx, req)
+	}
+	return execCLI(ctx, req.Dir, req.Argv, env, timeout, req.OnLine, req.MaxStdout, req.Stdin)
 }
 
 // newCappedBuffer 测试与 execCLI 共用的限容缓冲构造（limit<=0 → maxChildStdout
