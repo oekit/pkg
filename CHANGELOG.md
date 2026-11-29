@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [Unreleased]
+
+- feat(timex): 新增 Clock 统一时钟抽象（Now/Since/After/NewTimer/NewTicker + SystemClock 直通实现；Timer/Ticker 与 stdlib 逐字同形——C 为只读通道字段、Stop/Reset 语义对齐，`time.After/NewTimer/NewTicker` 调用点可机械替换）+ 新子包 `timex/clocktest`（FakeClock：Clock 全同形 + Advance/AdvanceAll/BlockUntil，mu + sync.Cond 等待面，Advance 同步唤醒等待者、不含 sleep）。测试债 foundation：全矩阵两套互不兼容 FakeClock（pkg/cache/cachetest 拉模式 vs timertask/local 推模式）的收敛基座；纯新增零签名变更，Stable 线内 additive，pkg 仓零第三方依赖纪律不变。
+
 ## [v0.63.0] — 2026-11-30
 
 - feat(sse): Responder 新增 Heartbeat()/HeartbeatComment() 配置读回接口 + DefaultHeartbeatComment 常量导出（#625，PR #626）——传输适配层（hertz/sse 薄壳化，hertz#409）的装配缝：壳层委托装配后读回生效配置对齐行为；纯新增零签名变更。doc.go 修正「hertz/sse 已确立地盘」的过时措辞为薄壳关系。
