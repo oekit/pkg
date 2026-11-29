@@ -9,12 +9,14 @@
 // # 定位与分工
 //
 // 本包是**应答器级**语义（响应头四件套、游标回放窗口、订阅/回放重叠
-// 去重、心跳保活、慢消费者断流自愈），不是 Writer 级原语。oekit 矩阵
-// 中 hertz/sse 已确立「SSE 是 oekit 的地盘」，但它绑定 Hertz
-// RequestContext 且只有 Send/SendRaw——任何「DB 持久化事件 + 实时订阅」
-// 的 net/http 事件流 API（挂件事件流、OpenAI 兼容流等）都还要各自手抄
-// 这套应答器样板（下沉前两个消费点各约 60 行）。本包与 hertz/sse 并列：
-// net/http 形态拿应答器，Hertz 形态拿 Writer 原语，互不替代。
+// 去重、心跳保活、慢消费者断流自愈），不是 Writer 级原语。oekit 矩阵中
+// hertz/sse 的 Responder 是本包内核的 Hertz 传输薄壳（2026-11-29 治理
+// 收编：构造选项、缺省值与非法值判定单源于本包——Hertz 侧经 [NewResponder]
+// 装配后经 [Responder.Heartbeat]/[Responder.HeartbeatComment] 读回同一份
+// 心跳配置，只剩写帧/断开检测适配；它另有 Send/SendRaw 的 Writer 级原语
+// 与本包并列互补）。任何「DB 持久化事件 + 实时订阅」的 net/http 事件流
+// API（挂件事件流、OpenAI 兼容流等）不必再手抄应答器样板，直接挂
+// [Responder] 即可。
 //
 // # 订阅先于回放：无缝隙与去重边界
 //

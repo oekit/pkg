@@ -10,8 +10,11 @@ import (
 // DefaultHeartbeat 心跳注释帧缺省间隔（15s，理由见包文档「心跳注释帧」）。
 const DefaultHeartbeat = 15 * time.Second
 
-// defaultHeartbeatComment 心跳注释帧缺省文案（SSE 注释行：冒号开头）。
-const defaultHeartbeatComment = ": keepalive"
+// DefaultHeartbeatComment 心跳注释帧缺省文案（`: keepalive`——冒号开头的
+// SSE 注释行，EventSource 客户端忽略）。传输适配层（Hertz 等）不得另设
+// 一份同名常量：心跳的缺省值只有这一份（2026-11-29 治理收编，hertz/sse
+// 已改为引用本常量，见 [Responder.HeartbeatComment] 的单源纪律）。
+const DefaultHeartbeatComment = ": keepalive"
 
 // Event 单个流事件。ID 是宿主分配的单调递增游标：既是 SSE `id:` 帧
 // （EventSource 重连时自动回传为 Last-Event-ID 头），也是「订阅先于
