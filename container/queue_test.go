@@ -1,6 +1,8 @@
 package container
 
 import (
+	"context"
+
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -44,12 +46,12 @@ func TestQueue_TakeReturnsOnClose(t *testing.T) {
 	q := NewQueue[int]()
 	go func() {
 		time.Sleep(10 * time.Millisecond)
-		q.Close()
+		q.Close(context.Background())
 	}()
 	if _, ok := q.Take(); ok {
 		t.Fatal("expected false on closed empty queue")
 	}
-	q.Close() // 幂等
+	q.Close(context.Background()) // 幂等
 	if v, ok := q.TryTake(); ok || v != 0 {
 		t.Fatalf("expected zero,false, got %d,%v", v, ok)
 	}
@@ -57,7 +59,7 @@ func TestQueue_TakeReturnsOnClose(t *testing.T) {
 
 func TestQueue_CloseThenPutPanics(t *testing.T) {
 	q := NewQueue[int]()
-	q.Close()
+	q.Close(context.Background())
 	defer func() {
 		if recover() == nil {
 			t.Fatal("expected panic on put after close")
@@ -98,7 +100,7 @@ func TestQueue_ConcurrentNoLoss(t *testing.T) {
 			}
 		})
 	}
-	q.Close()
+	q.Close(context.Background())
 	cwg.Wait()
 	if consumed.Load() != produced.Load() {
 		t.Fatalf("loss: produced %d, consumed %d", produced.Load(), consumed.Load())
@@ -113,7 +115,7 @@ func TestQueue_ConcurrentNoLoss(t *testing.T) {
 func TestQueue_TryTakeAfterCloseNoDequeue(t *testing.T) {
 	q := NewQueue[int]()
 	q.Put(1)
-	q.Close()
+	q.Close(context.Background())
 
 	v, ok := q.TryTake()
 	if ok || v != 0 {
@@ -139,7 +141,7 @@ func TestQueue_TryTakeVsTakeAfterClose(t *testing.T) {
 	q.Put("a")
 	q.Put("b")
 	q.Put("c")
-	q.Close()
+	q.Close(context.Background())
 
 	for i := range 3 {
 		if v, ok := q.TryTake(); ok {

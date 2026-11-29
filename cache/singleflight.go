@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"sync"
+
 	"context"
 	"fmt"
 	"time"
@@ -51,8 +53,9 @@ type noMissLoader[T any] interface {
 //
 // 可以包装任何 CacheAside[T] 实现（Redis、本地缓存等）。
 type SingleFlightCache[T any] struct {
-	inner  CacheAside[T]
-	flight *singleflight.Flight[*T]
+	inner     CacheAside[T]
+	flight    *singleflight.Flight[*T]
+	closeOnce sync.Once // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
 }
 
 // NewSingleFlightCache 创建带 singleflight 保护的缓存装饰器。
@@ -400,13 +403,18 @@ func (sf *SingleFlightCache[T]) Sweep(ctx context.Context) int {
 }
 
 // Close 释放内层资源（生命周期转发，#566）：内层提供 Close(ctx) error 时
-// 原样委托；否则返回 nil——装饰器自身没有后台 goroutine/外部资源。幂等性
-// 由内层按仓规 Close 契约保证。
+// 原样委托；否则返回 nil——装饰器自身没有后台 goroutine/外部资源。
+// 幂等：组件自身 sync.Once（仓规「Close + sync.Once」守卫落在装饰器方法体，
+// 2026-11-28 治理波 B1 契约燃尽）——此前幂等性完全押在被委托方（装饰器对
+// 任意 inner 静态判不出守卫），现在装饰器自身保证「重复 Close 只下探一次」。
 func (sf *SingleFlightCache[T]) Close(ctx context.Context) error {
-	if c, ok := sf.inner.(interface{ Close(context.Context) error }); ok {
-		return c.Close(ctx)
-	}
-	return nil
+	var err error
+	sf.closeOnce.Do(func() {
+		if c, ok := sf.inner.(interface{ Close(context.Context) error }); ok {
+			err = c.Close(ctx)
+		}
+	})
+	return err
 }
 
 // 编译期能力契约：SingleFlightCache 具备观测计数能力（pkg#76）、按调用
