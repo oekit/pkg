@@ -2,45 +2,27 @@ package cachetest
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/oekit/pkg/cache"
+	"github.com/oekit/pkg/timex/clocktest"
 )
 
-// FakeClock 是套件提供的假时钟（并发安全；测试内手动推进）。
-// 实现把 clock.Now 注入配置后，场景经 Advance 确定性驱动 TTL 过期——
-// 无 sleep 无 flake（#9）。
-type FakeClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
+// FakeClock 是套件提供的假时钟：**clocktest.FakeClock 的别名壳**（收编单源——
+// 拉模式 TTL 断言 + 推模式唤醒/Ticker/BlockUntil 全集见 timex/clocktest）。
+// 此前本包自带的 mu+t 拉模式实现已退役；Now/Advance 同签名同语义，调用方零改动，
+// 其余能力（After/NewTimer/NewTicker/AdvanceAll/BlockUntil）按需增量可用。
+type FakeClock = clocktest.FakeClock
 
-// NewFakeClock 创建起点为 2026-01-01T00:00:00Z 的假时钟
-// （取非零真实量级时刻，避开零值 time.Time 的「无过期」歧义）。
+// NewFakeClock 创建起点为 TestEpoch（2026-01-01T00:00:00Z）的假时钟
+// （取非零真实量级时刻，避开零值 time.Time 的「无过期」歧义——与旧实现起点一致）。
 func NewFakeClock() *FakeClock {
-	return &FakeClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	return clocktest.NewFakeClock(clocktest.TestEpoch())
 }
 
-// Now 返回当前假时刻（可直接作为 LocalConfig.Now 等注入点）。
-func (c *FakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-// Advance 把假时钟前进 d。
-func (c *FakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-}
-
-// ClockFactory 是支持时钟注入的缓存工厂形态：实现把 clock.Now 路由到
-// 全部 TTL 判定（如 LocalConfig.Now），后台资源由 factory 经 t.Cleanup 清理。
-// 支持空值缓存的实现请配置正值 NullTTL（套件以「远超缺省空值窗口」的推进
-// 验证过窗重源）。
+// ClockFactory 是支持时钟注入的缓存工厂形态：实现把 clock.Now 注入配置后，场景经 Advance 确定性驱动 TTL 过期——
+// 无 sleep 无 flake（#9）。
 type ClockFactory[T any] func(t *testing.T, source cache.SourceFunc[T], clock *FakeClock) cache.CacheAside[T]
 
 // RunWithClock 跑时钟驱动的 TTL 边界场景（4 个子测试，#9——供支持时钟注入的
