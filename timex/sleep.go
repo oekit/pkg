@@ -3,6 +3,8 @@ package timex
 import (
 	"context"
 	"time"
+
+	"github.com/oekit/pkg/contextx"
 )
 
 // SleepContext 可被 ctx 取消/超时打断的 sleep（#530）。
@@ -35,9 +37,7 @@ func SleepContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = contextx.OrBackground(ctx)
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
