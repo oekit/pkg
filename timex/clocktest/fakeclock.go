@@ -242,6 +242,15 @@ func (c *FakeClock) AdvanceAll() time.Duration {
 	return advanced
 }
 
+// Pending 返回当前仍在等待集里的 timer+ticker 总数（白盒测试辅助）：供
+// 假时钟的适配壳断言「等待者不堆积 / Stop 后零残留」——与 BlockUntil 一样
+// 是测试基础设施面，生产代码不应依赖。
+func (c *FakeClock) Pending() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.timers) + len(c.tickers)
+}
+
 // BlockUntil 阻塞到等待集成员数 ≥ n（sync.Cond 等待面）：跨 goroutine 场景的
 // 确定性栅栏——先让 goroutine 注册 timer/ticker，再 Advance，彻底替代
 // 「goroutine 起来没？睡 10ms 赌一把」形态。n ≤ 当前成员数时立即返回。

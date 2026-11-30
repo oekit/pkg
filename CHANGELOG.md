@@ -4,7 +4,7 @@
 
 ## [v0.66.0] — 2026-12-01
 
-- refactor(cachetest): FakeClock 收编 clocktest 单源——`type FakeClock = clocktest.FakeClock` 别名壳（FakeClock 治理「测试债 foundation」第二拍，pkg#635 基座的首个消费方）：此前本包自持 mu+t 拉模式实现（仅 Now/Advance），与 timertask/local 推模式、各仓 test-local 副本三源分叉；现逻辑单源 clocktest（Advance 同步唤醒/Ticker/AdvanceAll/BlockUntil 全集增量可用），Now/Advance 同签名同语义，套件四场景与全部调用方零改动。`data/cachetest` 转发壳零改动（别名穿透，随 data 仓 pkg 地板 bump 生效）。
+- refactor(cachetest): FakeClock 收编 clocktest 单源——`type FakeClock = clocktest.FakeClock` 别名壳（FakeClock 治理「测试债 foundation」第二拍，pkg#635 基座的首个消费方）：此前本包自持 mu+t 拉模式实现（仅 Now/Advance），与 timertask/local 推模式、各仓 test-local 副本三源分叉；现逻辑单源 clocktest（Advance 同步唤醒/Ticker/AdvanceAll/BlockUntil 全集增量可用），Now/Advance 同签名同语义，套件四场景与全部调用方零改动。`data/cachetest` 转发壳零改动（别名穿透，随 data 仓 pkg 地板 bump 生效）。附带：clocktest.FakeClock 增 `Pending()` 白盒计数（等待集 timer+ticker 总数——适配壳断言「等待者不堆积/Stop 零残留」的测试基础设施面）。
 
 ## [v0.65.0] — 2026-11-30
 
