@@ -129,6 +129,10 @@ packages:
     level: Stable
     since: v0.61.0
     reason: cron 表达式判据子包，实测消费方 3 个仓（6 处 import；oekit/timertask 3 处、yi-nology/git-ferry-core 2 处）；表达式语义与 timex 主包口径同源。
+  - pkg: timex/clocktest
+    level: Experimental
+    since: v0.65.0
+    reason: 假时钟测试基座（FakeClock：timex.Clock 全同形 Now/Since/NewTimer/NewTicker/After + Advance/AdvanceAll/BlockUntil，mu + sync.Cond 等待面，Advance 同步唤醒不含 sleep），测试债 foundation——全矩阵两套互不兼容 FakeClock（pkg/cache/cachetest 拉模式、timertask/local 推模式）与各仓 test-local 假时钟的收敛单源。v0.64.0 立包、0 存量消费方，按「消费方为零且无承诺」规则定级 Experimental。
   - pkg: container
     level: Stable
     since: v0.61.0
@@ -178,11 +182,15 @@ packages:
     since: v0.61.5
     reason: 缓冲 I/O 原语。v0.61.0 首版清单记「无下游消费方」有误——实测消费方 1 个仓（1 处 import；yi-nology/go-git-platform 的 adapter/internal/backendutil/logtail.go），已在宿主里跑通，转 Stable。
 
-  # ── Experimental（12 个）：理由必填，升级风险自负 ──
+  # ── Experimental（11 个）：理由必填，升级风险自负 ──
   - pkg: subhub
     level: Experimental
     since: v0.57.0
     reason: 快照式订阅表的唯一实现（pii/guardset/eventbus/netguard 共用）。判据面（copy-on-write 发布 / 句柄单调 / 通知在锁外 / 回调 panic 隔离）是并发正确性承诺，但并发数据结构本身仍会改。实测消费方 2 个仓（4 处 import；yi-nology/goagent-kernel 的 eventbus/durable.go、guardset/assembly.go、guardset/assembly_subscribe.go 与 oagentkit/guardx 的 netguard/subscribe.go）。
+  - pkg: gosafe
+    level: Experimental
+    since: v0.64.0
+    reason: 最小安全 goroutine 运行器（panic recover 记日志不带上抛）。2026-11-30 深挖审计收编：pkg/cache 与 timertask 两份逐字同构的最小实现归一于此外，供「依赖纪律不允许引 concurrency/async」的仓共用；富需求（panic handler 链/任务标签）仍归 concurrency/async。出口 slog.Default().Error 固定，未来若参数化出口属 breaking（Experimental 期可改）。
   - pkg: canon
     level: Experimental
     since: v0.61.0
@@ -203,10 +211,6 @@ packages:
     level: Experimental
     since: v0.61.0
     reason: 框架无关子命令分发原语（不读 os.Args、不调 os.Exit），实测消费方 4 个仓（11 处 import；yi-nology/jumpserver-exec 与 yi-nology/jumpserver-mgmt 各 4 处、yi-nology/argus-service 2 处、yi-nology/jumpserver-kit 1 处）。接口面仍随宿主接入反馈调整（输出流给法、退出码约定），先标 Experimental。
-  - pkg: config
-    level: Experimental
-    since: v0.61.0
-    reason: 启动期静态配置加载管线（yaml+env 覆盖+必填汇总校验+敏感字段脱敏 dump），实测消费方 1 个仓（2 处 import；oekit/core）。加载形态随宿主配置源扩展还会变。
   - pkg: pack
     level: Experimental
     since: v0.61.0

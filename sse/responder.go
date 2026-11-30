@@ -97,13 +97,24 @@ func newResponder(src Source, replay ReplayFuncCtx, opts ...ResponderOption) *Re
 		src:       src,
 		replay:    replay,
 		heartbeat: DefaultHeartbeat,
-		comment:   defaultHeartbeatComment,
+		comment:   DefaultHeartbeatComment,
 	}
 	for _, opt := range opts {
 		opt(r)
 	}
 	return r
 }
+
+// Heartbeat 返回生效的心跳间隔（缺省 [DefaultHeartbeat]，经 [WithHeartbeat]
+// 覆盖）。这是传输适配层的配置读出面：其它传输（Hertz 等）经 [NewResponder]
+// /[NewResponderCtx] 完成装配与校验（单源），再读本值驱动各自的写帧/心跳
+// 循环——适配层不得自带第二份缺省值或非法值判定。
+func (r *Responder) Heartbeat() time.Duration { return r.heartbeat }
+
+// HeartbeatComment 返回生效的心跳注释帧文案（缺省 [DefaultHeartbeatComment]，
+// 经 [WithHeartbeatComment] 覆盖）。语义同 [Responder.Heartbeat]：传输适配层
+// 的配置读出面，缺省与判定单源于本包（2026-11-29 治理收编）。
+func (r *Responder) HeartbeatComment() string { return r.comment }
 
 // ServeHTTP 应答一条 SSE 流。游标取 `Last-Event-ID` 请求头（EventSource
 // 重连自动携带；缺省 0 = 全量回放；非法值 400）。游标判定与回放/去重
