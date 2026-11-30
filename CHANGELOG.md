@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.66.0] — 2026-12-01
+
+- refactor(cachetest): FakeClock 收编 clocktest 单源——`type FakeClock = clocktest.FakeClock` 别名壳（FakeClock 治理「测试债 foundation」第二拍，pkg#635 基座的首个消费方）：此前本包自持 mu+t 拉模式实现（仅 Now/Advance），与 timertask/local 推模式、各仓 test-local 副本三源分叉；现逻辑单源 clocktest（Advance 同步唤醒/Ticker/AdvanceAll/BlockUntil 全集增量可用），Now/Advance 同签名同语义，套件四场景与全部调用方零改动。`data/cachetest` 转发壳零改动（别名穿透，随 data 仓 pkg 地板 bump 生效）。
+
 ## [v0.65.0] — 2026-11-30
 
 - **BREAKING**（refactor）：删除 pkg/config 包残壳（治理审计「配置双轨」项终裁收尾，pkg#629；core#270 摘除最后消费方后整包退役）——v0.64.0 已裁 Load/Redact/LoadOption 死面（#629/#632）；本版随 core#270（标量解析 setFromString/durationType 下沉 core/config 包内私有）摘除最后消费方，`DurationType`/`SetFromString` 机制点随之退役，config/ 整包删除。迁移：配置解析用 github.com/oekit/core/config。
