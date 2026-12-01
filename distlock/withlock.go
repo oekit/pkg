@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/oekit/pkg/besteffort"
+
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/internal/logkv"
 )
@@ -63,16 +65,23 @@ var releaseTimeout = ReleaseTimeout
 // 保留，只剥离取消信号（context.WithoutCancel，Go 1.21+）。
 //
 // ⚠️ 上界与不可取消不互斥（#428）：WithoutCancel 只剥取消信号，**deadline
-// 一并剥掉了**——裸 WithoutCancel 的 Unlock 永不超时。本函数在其上叠
-// WithTimeout(releaseTimeout) 补回释放动作的硬上界；超时返回可
-// errors.Is(err, context.DeadlineExceeded) 判定的错误。
+// 一并剥掉了**——裸 WithoutCancel 的 Unlock 永不超时。上界由弃子限时
+// besteffort.Do 承担（redisx#296：裸 WithTimeout 对 go-redis 默认配置是
+// 虚构的——caller deadline 打不断在途 socket 读，实测 3s 声明阻塞到
+// ReadTimeout 整数倍；弃子到点向调用方返回真实超时，释放命令后台继续），
+// errors.Is(err, besteffort.ErrTimeout) 判定到点。
 //
 // 释放失败记 Warn（component=distlock）并返回错误；调用方（WithLock）只记
 // 日志不覆盖 fn 结果，需要区分处理的场景可直接消费返回值。
 func ReleaseUncancelable(ctx context.Context, locker Locker, key, ownerID string) error {
-	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
-	defer cancel()
-	err := locker.Unlock(uctx, key, ownerID)
+	// redisx#296 基准裁决：go-redis 默认（ContextTimeoutEnabled=false）丢弃
+	// caller deadline——裸 WithTimeout 上界对黑洞连接是虚构的（实测 3s 声明
+	// 突破到 ReadTimeout 整数倍）。限时改弃子模式（besteffort.Do）：到点向
+	// 调用方返回真实超时，释放命令在后台继续至自然完成（socket ReadTimeout
+	// 兜底）；释放失败照旧「只记日志、租约/TTL 到期兜底」。
+	err := besteffort.Do(ctx, releaseTimeout, "distlock.release", func(_ context.Context) error {
+		return locker.Unlock(context.WithoutCancel(ctx), key, ownerID)
+	})
 	if err != nil {
 		distlockLogger().Warn("distlock unlock failed", "key", key, "owner", ownerID, logkv.ErrKey, err)
 	}

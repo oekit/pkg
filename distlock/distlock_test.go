@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/oekit/pkg/besteffort"
 )
 
 // fakeLocker 是行为可编程的内存 Locker：只用于验证契约层（WithLock 的
@@ -20,6 +22,21 @@ type fakeLocker struct {
 	// 的真值只在调用点成立，fake 在调用点采样）
 	lockCalls int
 	fnRan     bool
+	unlocked  chan struct{} // 释放完成信号（besteffort 弃子异步：断言前同步用，redisx#296）
+}
+
+// waitUnlocked 等待释放 goroutine 完成（弃子语义：Do 先返回、Unlock 后台
+// 跑——断言前必须同步，否则 fl.unlockCtx 竞态为 nil）。
+func (f *fakeLocker) waitUnlocked(t *testing.T) {
+	t.Helper()
+	if f.unlocked == nil {
+		return
+	}
+	select {
+	case <-f.unlocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("释放 goroutine 2s 内未完成")
+	}
 }
 
 func (f *fakeLocker) TryLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
@@ -40,6 +57,9 @@ func (f *fakeLocker) Lock(ctx context.Context, key string, ttl, timeout time.Dur
 func (f *fakeLocker) Unlock(ctx context.Context, key, ownerID string) error {
 	f.unlockCtx = ctx
 	f.unlockCtxErrAtCall = ctx.Err()
+	if f.unlocked != nil {
+		defer close(f.unlocked)
+	}
 	f.unlockKey = key
 	f.unlockOwn = ownerID
 	return f.unlockErr
@@ -120,7 +140,7 @@ func TestWithLock_ReleasedWithUncancelableContext(t *testing.T) {
 	// 释放动作仍必须拿到**未取消**的 ctx——取消的 ctx 会让后端发解锁命令前
 	// 就返回 context.Canceled，锁变孤儿阻塞到 TTL 过期。
 	ctx, cancel := context.WithCancel(context.Background())
-	fl := &fakeLocker{}
+	fl := &fakeLocker{unlocked: make(chan struct{})}
 	err := WithLock(ctx, fl, "k", time.Second, 10*time.Millisecond, func() error {
 		cancel() // 模拟 caller ctx 在持锁期到期
 		return nil
@@ -128,27 +148,29 @@ func TestWithLock_ReleasedWithUncancelableContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WithLock 应成功, got %v", err)
 	}
+	fl.waitUnlocked(t) // 弃子语义：Do 对已取消 caller 即刻返回，Unlock 后台完成
 	if fl.unlockCtx == nil {
 		t.Fatal("Unlock 未被调用")
 	}
 	// #428：解耦纪律的判定点在 Unlock **调用时**（ReleaseUncancelable 的
 	// defer cancel 会让事后 Err() 恒为 Canceled——那是 timeout ctx 的正常
-	// 收尾，不是 caller 取消传染）。调用点状态必须干净，且必须带 deadline
-	// （释放有上界，裸 WithoutCancel 的「永不超时」已废除）。
+	// 收尾，不是 caller 取消传染）。调用点状态必须干净。redisx#296 裁决后
+	// 上界改弃子限时（besteffort.Do 墙钟）：释放 ctx 不再携带 deadline——
+	// 裸 WithTimeout 对 go-redis 默认配置是虚构的（caller deadline 打不断
+	// 在途 socket 读，实测 3s 声明阻塞到 ReadTimeout 整数倍），真实上界由
+	// besteffort.ErrTimeout 在调用方侧承担。
 	if fl.unlockCtxErrAtCall != nil {
 		t.Fatalf("释放用的 ctx 在调用点必须与 caller 取消状态解耦, got %v", fl.unlockCtxErrAtCall)
-	}
-	if _, ok := fl.unlockCtx.Deadline(); !ok {
-		t.Fatal("释放 ctx 必须带 deadline（#428：释放动作有上界）")
 	}
 	// ctx 携带的取值保留（WithoutCancel 只剥离取消信号，不换 context 链）。
 	type ctxKey struct{}
 	ctx2, cancel2 := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "auth"))
 	defer cancel2()
-	fl2 := &fakeLocker{}
+	fl2 := &fakeLocker{unlocked: make(chan struct{})}
 	_ = WithLock(ctx2, fl2, "k", time.Second, 10*time.Millisecond, func() error {
 		return nil
 	})
+	fl2.waitUnlocked(t)
 	if fl2.unlockCtx == nil {
 		t.Fatal("Unlock 未被调用")
 	}
@@ -159,15 +181,13 @@ func TestWithLock_ReleasedWithUncancelableContext(t *testing.T) {
 
 func TestWithLock_ReleasedWithUncancelableContext_NoCallerCancel(t *testing.T) {
 	// caller ctx 未取消时释放照常工作（WithoutCancel 的常规路径）。
-	fl := &fakeLocker{}
+	fl := &fakeLocker{unlocked: make(chan struct{})}
 	if err := WithLock(context.Background(), fl, "k", time.Second, 10*time.Millisecond, func() error { return nil }); err != nil {
 		t.Fatalf("WithLock 应成功, got %v", err)
 	}
+	fl.waitUnlocked(t)
 	if fl.unlockCtxErrAtCall != nil {
 		t.Fatalf("未取消场景释放 ctx 调用点不应带错误, got %v", fl.unlockCtxErrAtCall)
-	}
-	if _, ok := fl.unlockCtx.Deadline(); !ok {
-		t.Fatal("释放 ctx 必须带 deadline（#428：释放动作有上界）")
 	}
 }
 
@@ -192,22 +212,24 @@ func TestSentinels_DistinctAndJudgable(t *testing.T) {
 	}
 }
 
-// hangingUnlocker 的 Unlock 挂到 ctx 完成为止——模拟 etcd 半开连接/慢盘
-// 场景（#428）：裸 WithoutCancel 时代 ctx 永不完成 ⇒ 调用方永久阻塞。
+// hangingUnlocker 的 Unlock 纯挂起——模拟黑洞连接/半开 socket（#428+
+// redisx#296）：besteffort 后 fn 的 ctx 与 caller 解耦永不完成，弃子后由
+// 底层自身上界（生产=socket ReadTimeout；测试=测试进程结束回收）收尾。
 type hangingUnlocker struct {
 	Locker
 }
 
 func (h hangingUnlocker) Unlock(ctx context.Context, key, ownerID string) error {
-	<-ctx.Done()
-	return ctx.Err()
+	<-make(chan struct{})
+	return nil
 }
 
-// TestReleaseUncancelable_Bounded 钉住 #428：释放动作必须有上界——裸
-// WithoutCancel 把 deadline 一并剥了，Unlock 挂起时调用方 goroutine 永久
-// 阻塞（etcdx v0.2.12 的 3s 短超时在迁单源时丢失）。修后 WithoutCancel
-// 之上叠 WithTimeout(releaseTimeout)，超时返回可
-// errors.Is(err, context.DeadlineExceeded) 判定的错误。
+// TestReleaseUncancelable_Bounded 钉住 #428+redisx#296：释放动作必须有
+// **真实**上界——裸 WithTimeout 对 go-redis 默认配置是虚构的（caller
+// deadline 打不断在途 socket 读，实测 3s 声明阻塞到 ReadTimeout 整数倍），
+// 上界改弃子限时：到点向调用方返回 besteffort.ErrTimeout（不再是
+// DeadlineExceeded——黑洞下 bound<ReadTimeout 时 go-redis 的重试退避会
+// 碰巧吐 DeadlineExceeded 但墙钟已超窗，基准报告的错误值陷阱）。
 func TestReleaseUncancelable_Bounded(t *testing.T) {
 	old := releaseTimeout
 	releaseTimeout = 100 * time.Millisecond
@@ -217,8 +239,8 @@ func TestReleaseUncancelable_Bounded(t *testing.T) {
 	start := time.Now()
 	err := ReleaseUncancelable(ctx, hangingUnlocker{}, "k", "owner")
 	elapsed := time.Since(start)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("挂起 Unlock 应以 DeadlineExceeded 收场, got %v", err)
+	if !errors.Is(err, besteffort.ErrTimeout) {
+		t.Fatalf("挂起 Unlock 应以 besteffort.ErrTimeout 收场, got %v", err)
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("释放耗时 %v：上界未生效（应 ~releaseTimeout）", elapsed)
