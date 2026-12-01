@@ -47,18 +47,24 @@ import (
 //	GetOrLoad/Refresh 从 Source 取到数据后的回填写入失败**不阻断**返回
 //	已取到的数据（实现自行记日志）；下次请求会重新回填。
 //
-// 回填 vs 写后失效（并发竞态条款，实现分档，2026-12-01 数据族审计条目 2）：
+// 回填 vs 写后失效（并发竞态条款，实现分档，2026-12-01 数据族审计条目 2；
+// 2026-12-02 第七轮审计·数据族 条目 3 升档：两档守卫均已兑现，本段此前
+// 的「待补档挂账 + 消费方短期缓解」指引随之撤回——消费方无需再自行缓解）：
 //
 //	GetOrLoad 在 Source 执行期间，同 key 可能被并发 Del/覆盖写（写后失效
 //	纪律）。回填把**旧时刻**取到的数据写回，会在失效之后复活旧值——
-//	回填 TTL 越长复活窗口越久。契约分两档：
+//	回填 TTL 越长复活窗口越久。两档守卫均已落地：
 //	  - 世代守卫档（LocalCache，#200）：回源前捕获 key 世代，回填阶段
-//	    世代已推进即放弃——写后失效不被在途回源击穿，测试钉住；
-//	  - 待补档（Redis 后端）：回填是裸 SET，无失效复核——竞态下旧值可
-//	    灌回并存活整个回填 TTL。该缺口挂账 data 仓 issue；中期修法 =
-//	    回填改 `SET key val ttl XX GET`（或 Lua compare-and-set）复核形态。
-//	    消费方在对同一 key 混用「写后失效 + GetOrLoad」且旧值复活代价高时
-//	    短期缓解：缩短该 key 的回填 TTL，或该 key 改走带世代守卫的本地档。
+//	    世代已推进即放弃——写后失效不被在途回源击穿（回归见本包
+//	    invalidation_race_test.go）。该能力已外置为可选接口 InvalidationGuard
+//	    （GenerationSnapshot/SetIfUnchanged）：组合层（如 data/twolevel 的
+//	    L1 回填）经类型断言探测选用，缺失时退回裸 Set 并在组合层文档写明
+//	    残余窗口；
+//	  - 复核写入档（Redis 后端，redisx#303）：Del/Set 族写面同管道 bump
+//	    世代键，回填经 Lua 代数比对（gen 未变才 SET，变了整笔放弃）——
+//	    见 redisx/cache/generation.go 及其 backfill_race_test.go。
+//	跨实现通用语义由 cachetest 契约套件钉住（pkg/cache/cachetest，
+//	data/cachetest 门面同套转发）。
 //
 // TTL 来源：
 //
@@ -346,4 +352,51 @@ type SourceInjector[T any] interface {
 	// （source 为 nil 时退回构造期回源；ttl <= 0 时按回源给出的 TTL，
 	// 仍无则退回构造期默认 TTL）。
 	GetOrLoadWithSourceTTL(ctx context.Context, key string, source SourceFuncWithTTL[T], ttl time.Duration) (*T, error)
+}
+
+// Generation 是世代守卫（InvalidationGuard）的世代快照句柄：实例内的
+// opaque 单调值，仅对「同一缓存实例、同一 key」的 GenerationSnapshot
+// 快照有意义——SetIfUnchanged 拿它判等，不等即放弃写入。跨实例/跨 key
+// 传递快照值属编程错误（实例间世代互不相干，判等结果无契约意义）。
+//
+// 快照与世代值本身不携带语义（不暴露计数、不参与比较），消费方只做
+// 「捕获 → 原样传回」；任何读取/持久化快照值的用法都不受契约保护。
+type Generation uint64
+
+// InvalidationGuard 是可选能力接口：带世代守卫的条件写入——「写后失效」
+// 纪律下，在途回源（Source 执行）期间 key 被并发 Del/覆盖写时，回填不得
+// 把失效前的旧值重新灌回缓存击穿整个 TTL 窗口（2026-12-02 第七轮审计·
+// 数据族 条目 1；LocalCache 私有世代实现 #200 的导出形态）。
+//
+// 用法（组合层 L1 回填守卫的标准时序）：
+//
+//	var g InvalidationGuard[T] // 类型断言探测；缺失退回裸 Set（组合层文档写明）
+//	gen, err := g.GenerationSnapshot(ctx, key) // 回源/L2 读之前捕获
+//	// ... Source / L2 读 ...
+//	ok, err := g.SetIfUnchanged(ctx, key, val, gen) // 世代未变才写
+//
+// 实现契约：
+//
+//   - GenerationSnapshot 返回 key 当前世代快照。世代由实现的一切写路径
+//     （Set/SetWithTTL/SetNX/Del/DelBatch/回填）单调推进——捕获之后该 key
+//     发生过任何写，快照即过期（判等必败）。从未写过的 key 快照为 0 值
+//     Generation（合法：捕获 0 后 key 仍无任何写 ⇒ 写入放行）；快照失败
+//     （远端实现可能的 IO 错误）返回 error，调用方应放弃本次受守卫的回填
+//     （宁缺不错：不写比写旧值安全，下次读重新回源自愈）；
+//   - SetIfUnchanged 世代与快照相等时按实现默认 TTL 写入（与 Set 同口径）
+//     并推进世代，返回 (true, nil)；不相等时是**纯无操作**（不写、不动
+//     TTL、不动淘汰顺序），返回 (false, nil)；
+//   - 「复查世代 + 写入」必须原子（单锁区间或等价机制）——不存在「复查
+//     通过、写入前又被失效」的窗口（LocalCache 参考实现见 setWithTTLIfGen；
+//     Redis 面的对位实现见 redisx#303 的 Lua 代数比对回填）。
+//
+// 与 BatchGetter/PeekGetter/NXSetter/SourceInjector 同款「可选能力接口 +
+// 类型断言」哲学——不加入 Cache[T]，不破坏其它后端实现。
+type InvalidationGuard[T any] interface {
+	// GenerationSnapshot 捕获 key 当前世代快照（回源/L2 读之前调用）。
+	GenerationSnapshot(ctx context.Context, key string) (Generation, error)
+
+	// SetIfUnchanged 世代与快照相等时写入（实现默认 TTL，同 Set 口径）；
+	// 世代已变返回 false 且不写入（纯无操作）。
+	SetIfUnchanged(ctx context.Context, key string, value *T, gen Generation) (bool, error)
 }
