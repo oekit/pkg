@@ -1,6 +1,6 @@
 # pkg
 
-> 微工具集 37 合 1（零第三方依赖，仅标准库）——errors/bloomx/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub
+> 微工具集 38 合 1（零第三方依赖，仅标准库）——errors/bloomx/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/gosafe/tarx/resumable/auditchain/canon/sse/pii/subhub
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
 > 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
@@ -13,15 +13,15 @@ go get github.com/oekit/pkg@v0.65.0
 
 ## 这个仓库做什么
 
-`pkg` 是 oekit 的**基础工具集**：37 个经过生产验证的小工具包合成一个 module，
+`pkg` 是 oekit 的**基础工具集**：38 个经过生产验证的小工具包合成一个 module，
 覆盖错误处理、字符串/切片/类型转换、泛型容器、时间与 cron、JSON 修复、
 HTTP JSON 调用、分页、glob 匹配、进程内缓存、零拷贝缓冲 IO、GC 友好只读字典、
-CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（uidgen/validator）已拆分至 [kitx](https://github.com/oekit/kitx)。
+CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（uidgen/validator）已拆分至 [authx](https://github.com/oekit/authx)（原 kitx，2026-11-23 改名）。
 
 设计原则：
 
 - **按包编译**：import 哪个子包用哪个，go.mod 只多一条 require，二进制零冗余
-- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [kitx](https://github.com/oekit/kitx)）
+- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [authx](https://github.com/oekit/authx)，原 kitx）
 - **生产验证**：全部代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（38/38 包）
 
 ## 包清单
