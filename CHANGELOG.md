@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.68.2] — 2026-12-02
+
+- chore: 补齐 v0.68.1 版本节——上一个已发布 tag（v0.68.1）的 CHANGELOG 快照缺本版段（tag 快照不可变，#234 门禁勘误），本版补上。v0.68.0/v0.68.1 内容同 v0.68.0（besteffort 原语 + distlock 释放纪律升级，详见 v0.68.0 节）；本版无代码变更
+
 ## [v0.68.0] — 2026-12-02
 
 - feat(besteffort): 弃子限时执行原语 Do——到点返回真实超时（errors.Is→ErrTimeout），fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编：go-redis CTE=false 下 caller deadline 打不断在途 socket 读，裸 WithTimeout 限时虚构）；fn ctx WithoutCancel 解耦、panic 收编、零第三方依赖。随车 distlock.ReleaseUncancelable 释放上界换真实墙钟（**行为注记**：到点哨兵 DeadlineExceeded → besteffort.ErrTimeout，调用方判到点错误需改判据；WithLock 自动继承）
