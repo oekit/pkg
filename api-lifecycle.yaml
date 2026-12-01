@@ -227,6 +227,10 @@ packages:
     level: Experimental
     since: v0.61.0
     reason: internal 内部件（singleflight 契约实现），Go 可见性规则已挡住外部引用，无对外承诺；实测无外部消费方（0 个仓）；登记只为「清单覆盖全部生产包」判据不留暗角。
+  - pkg: besteffort
+    level: Experimental
+    since: v0.68.0
+    reason: 弃子限时执行原语（redisx#296 黑洞基准裁决收编——go-redis CTE=false 下 caller deadline 打不断在途 socket 读，裸 WithTimeout 限时虚构）。首个生产消费方（distlock 释放纪律）随本版同落，API 面（Do 签名/TimeoutError 形态/弃子 goroutine 不可回收的代价口径）未经过第二轮消费方打磨——按「消费方为零一律 Experimental」纪律先不定 Stable 承诺，distlock/timertask 迁移跑稳一个周期后再晋升。
   - pkg: cache/cachetest
     level: Experimental
     since: v0.61.0
