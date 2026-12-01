@@ -2,9 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
-## [v0.68.0] - 2026-12-02
+## [v0.68.0] — 2026-12-02
 
 - feat(besteffort): 弃子限时执行原语 Do——到点返回真实超时（errors.Is→ErrTimeout），fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编：go-redis CTE=false 下 caller deadline 打不断在途 socket 读，裸 WithTimeout 限时虚构）；fn ctx WithoutCancel 解耦、panic 收编、零第三方依赖。随车 distlock.ReleaseUncancelable 释放上界换真实墙钟（**行为注记**：到点哨兵 DeadlineExceeded → besteffort.ErrTimeout，调用方判到点错误需改判据；WithLock 自动继承）
+
 ## [v0.67.0] — 2026-12-01
 
 - - 2026-12-01 六路审计·基础族/数据族收编波（pkg#648, pkg#649）：contextx.ValueOnlyFrom 退役（stdlib context.WithoutCancel 手工复刻、零生产调用方，api-lifecycle symbols 登记双向判据）；procx 包内 goSafe 退役委托 pkg/gosafe.Go 单源；cache.GetExOrGet 新增——PeekGetter→HitGetter→Get 能力探测降级读单源（SingleFlightCache.peek 首迁，data 侧随地板波）；distlock.ReleaseTimeout 与 cache.DefaultNullTTL 导出（后端仓对齐面的常量单源）；pathx.ValidateGlob 新增——filepath.Match 语义 glob 构造期预检单源（middleware 四处手抄判据的收编面）；contextx.OrBackground↔logx.CtxOrBackground 双向对账锚点；urlguard 对账注记勘误；cache 实现契约补「回填 vs 写后失效」并发竞态条款（世代守卫档/待补档分档声明）
