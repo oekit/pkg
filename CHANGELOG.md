@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.67.0] — 2026-12-01
+
+- - 2026-12-01 六路审计·基础族/数据族收编波（pkg#648, pkg#649）：contextx.ValueOnlyFrom 退役（stdlib context.WithoutCancel 手工复刻、零生产调用方，api-lifecycle symbols 登记双向判据）；procx 包内 goSafe 退役委托 pkg/gosafe.Go 单源；cache.GetExOrGet 新增——PeekGetter→HitGetter→Get 能力探测降级读单源（SingleFlightCache.peek 首迁，data 侧随地板波）；distlock.ReleaseTimeout 与 cache.DefaultNullTTL 导出（后端仓对齐面的常量单源）；pathx.ValidateGlob 新增——filepath.Match 语义 glob 构造期预检单源（middleware 四处手抄判据的收编面）；contextx.OrBackground↔logx.CtxOrBackground 双向对账锚点；urlguard 对账注记勘误；cache 实现契约补「回填 vs 写后失效」并发竞态条款（世代守卫档/待补档分档声明）
+
 ## [v0.66.0] — 2026-12-01
 
 - refactor(cachetest): FakeClock 收编 clocktest 单源——`type FakeClock = clocktest.FakeClock` 别名壳（FakeClock 治理「测试债 foundation」第二拍，pkg#635 基座的首个消费方）：此前本包自持 mu+t 拉模式实现（仅 Now/Advance），与 timertask/local 推模式、各仓 test-local 副本三源分叉；现逻辑单源 clocktest（Advance 同步唤醒/Ticker/AdvanceAll/BlockUntil 全集增量可用），Now/Advance 同签名同语义，套件四场景与全部调用方零改动。`data/cachetest` 转发壳零改动（别名穿透，随 data 仓 pkg 地板 bump 生效）。附带：clocktest.FakeClock 增 `Pending()` 白盒计数（等待集 timer+ticker 总数——适配壳断言「等待者不堆积/Stop 零残留」的测试基础设施面）。
