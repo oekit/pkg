@@ -17,7 +17,7 @@ import (
 // 拦截**——既有条目保持可读，不被「先 Del 再 (nil, nil)」静默清空。
 func TestLocalCache_RefreshFailFastWithoutSource(t *testing.T) {
 	ctx := context.Background()
-	c := NewLocalCache(LocalConfig[string]{TTL: time.Minute})
+	c := NewLocalCache(LocalConfig[string]{TTL: time.Minute, NoBackgroundSweep: true})
 	t.Cleanup(func() { _ = c.Close(ctx) })
 
 	v := "v0"
@@ -48,7 +48,8 @@ func TestLocalCache_RefreshFailFastWithoutSource(t *testing.T) {
 func TestLocalCache_RefreshWorksWhenSourceWithTTLConfigured(t *testing.T) {
 	ctx := context.Background()
 	c := NewLocalCache(LocalConfig[string]{
-		TTL: time.Minute,
+		TTL:               time.Minute,
+		NoBackgroundSweep: true, // 语义不依赖清扫协程（同文件首测注释）
 		SourceWithTTL: func(ctx context.Context, key string) (*string, time.Duration, error) {
 			v := "fresh"
 			return &v, time.Minute, nil
@@ -75,7 +76,8 @@ func TestLocalCache_RefreshWorksWhenSourceWithTTLConfigured(t *testing.T) {
 func TestLocalCache_RefreshWorksWhenSourceConfigured(t *testing.T) {
 	ctx := context.Background()
 	c := NewLocalCache(LocalConfig[string]{
-		TTL: time.Minute,
+		TTL:               time.Minute,
+		NoBackgroundSweep: true, // 语义不依赖清扫协程（同文件首测注释）
 		Source: func(ctx context.Context, key string) (*string, error) {
 			v := "fresh"
 			return &v, nil

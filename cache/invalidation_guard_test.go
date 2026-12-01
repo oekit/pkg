@@ -12,9 +12,12 @@ import (
 )
 
 // guardNewCache 构造被测 LocalCache（TTL 有限，写路径推进世代）。
+// NoBackgroundSweep：世代守卫语义不依赖清扫协程，关闭它让本文件的缓存
+// 不留后台件——goroutine 计数型测试（local_extra_test.go）对前序测试
+// 遗留的「已 Close、尚未退出」的清扫协程敏感。
 func guardNewCache(t *testing.T) *LocalCache[string] {
 	t.Helper()
-	c := NewLocalCache(LocalConfig[string]{TTL: time.Minute})
+	c := NewLocalCache(LocalConfig[string]{TTL: time.Minute, NoBackgroundSweep: true})
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return c
 }
@@ -53,7 +56,7 @@ func TestLocalCache_InvalidationGuard_SetIfUnchanged_AbortsAfterDel(t *testing.T
 	if err != nil {
 		t.Fatalf("GenerationSnapshot: %v", err)
 	}
-	if err := c.Del(ctx, "k"); err != nil {
+	if err = c.Del(ctx, "k"); err != nil {
 		t.Fatalf("Del: %v", err)
 	}
 
@@ -85,7 +88,7 @@ func TestLocalCache_InvalidationGuard_SetIfUnchanged_AbortsAfterOverwrite(t *tes
 	}
 	// 快照之后又发生一次覆盖写（世代再次推进）
 	vNewer := "newer"
-	if err := c.SetWithTTL(ctx, "k", &vNewer, time.Minute); err != nil {
+	if err = c.SetWithTTL(ctx, "k", &vNewer, time.Minute); err != nil {
 		t.Fatalf("SetWithTTL second: %v", err)
 	}
 
