@@ -1,5 +1,10 @@
 package pathx
 
+import (
+	"fmt"
+	"path/filepath"
+)
+
 // MatchGlob 通配匹配：`*` 匹配任意字符序列（**可跨 `/`**），`?` 匹配单个字符
 // （按 **rune** 计，不是字节）。
 //
@@ -69,4 +74,23 @@ func MatchGlob(pattern, s string) bool {
 		i++
 	}
 	return i == len(p)
+}
+
+// ValidateGlob 构造期 fail-fast 预检一组 filepath.Match 语义的 glob 模式
+// （MatchesPath 同语义域）：语法非法（未闭合的 [、悬空的 \ 等）返回含
+// 模式与位置的错误，空模式串合法（filepath.Match("", "") == true，
+// middleware#201 同判据）。
+//
+// 为什么收编：SkipPaths/ExcludePaths 的 glob 预检曾在 middleware 四处手抄
+// 同一段「filepath.Match(p, "") + panic 判据」（accesslog/prometheus/
+// ratelimit/auditlog，注释互相声明「同一份判据」实为四份拷贝）——判据
+// 本体属 pathx（MatchesPath 的宽松档正是本包语义域）。消费方随地板波
+// 迁移：构造期改为 `if err := pathx.ValidateGlob(cfg.SkipPaths...); err != nil { panic(...) }`。
+func ValidateGlob(patterns ...string) error {
+	for _, p := range patterns {
+		if _, err := filepath.Match(p, ""); err != nil {
+			return fmt.Errorf("pathx: invalid glob pattern %q: %w", p, err)
+		}
+	}
+	return nil
 }

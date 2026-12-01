@@ -247,14 +247,7 @@ func (sf *SingleFlightCache[T]) GetOrLoad(ctx context.Context, key string) (*T, 
 // 给出最终结果——该路径无法区分 nil 真值，不做早退，代价是该口径下 nil
 // 值命中可能被内层按其自身语义计一次命中）。
 func (sf *SingleFlightCache[T]) peek(ctx context.Context, key string) (*T, bool, error) {
-	if pg, ok := sf.inner.(PeekGetter[T]); ok {
-		return pg.Peek(ctx, key)
-	}
-	v, err := sf.inner.Get(ctx, key)
-	if err != nil {
-		return nil, false, err
-	}
-	return v, v != nil, nil
+	return GetExOrGet(ctx, sf.inner, key)
 }
 
 // GetOrLoadWithSource 按调用注入的 source 回源（pkg#77）。
