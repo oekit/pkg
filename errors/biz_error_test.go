@@ -270,3 +270,52 @@ func TestAsBizError(t *testing.T) {
 		t.Errorf("expected biz_code 400, got %d", extracted.BizCode)
 	}
 }
+
+// TestBizError_StatusCode 状态码面窄接口（middleware#365 家族接线）：BizError
+// 实现 StatusCode() int——HTTPCode 权威直传；HTTPCode=0（未指定）原样透出 0，
+// 推导回退由消费方负责（mw.StatusMapper 的 BizCode→HTTP 推导是运行时可替换
+// 面，pkg 不复制以免第二份口径漂移）。errors.As 对 %w 包装链同样可探
+// （与 AsBizError 同构），typed-nil 不 panic。
+func TestBizError_StatusCode(t *testing.T) {
+	cases := []struct {
+		name string
+		err  *BizError
+		want int
+	}{
+		{"命名工厂 401", NewUnauthorizedError("token expired"), 401},
+		{"命名工厂 400", NewBadRequestError("bad param"), 400},
+		{"命名工厂 403", NewForbiddenError("no permission"), 403},
+		{"命名工厂 404", NewNotFoundError("missing"), 404},
+		{"命名工厂 409", NewConflictError("conflict"), 409},
+		{"显式两码直传", NewBizErrorWithStatus(1001, 402, "insufficient balance"), 402},
+		{"显式两码 5xx（IdP 故障形态）", NewBizErrorWithStatus(5001, 503, "idp unavailable"), 503},
+		{"单码 HTTPCode=0 透出 0（消费方回退推导）", NewBizError(1001, "余额不足"), 0},
+		{"WrapBizError HTTPCode=0 透出 0", WrapBizError(1001, "wrapped", stderrors.New("boom")), 0},
+		{"零值结构体", &BizError{}, 0},
+	}
+	for _, tc := range cases {
+		if got := tc.err.StatusCode(); got != tc.want {
+			t.Errorf("%s: StatusCode() = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	// typed-nil 不 panic（与 Error/Unwrap 的防御同款），返回 0
+	var nilErr *BizError
+	if got := nilErr.StatusCode(); got != 0 {
+		t.Errorf("typed-nil StatusCode() = %d, want 0", got)
+	}
+
+	// 消费方探测形态：errors.As 探 StatusCode() int 窄接口，%w 包装链可探
+	var sc interface{ StatusCode() int }
+	if !stderrors.As(fmt.Errorf("verify failed: %w", NewUnauthorizedError("expired")), &sc) {
+		t.Fatal("errors.As 应命中 StatusCode() int 窄接口")
+	}
+	if got := sc.StatusCode(); got != 401 {
+		t.Errorf("wrapped StatusCode() = %d, want 401", got)
+	}
+
+	// 非 BizError 不命中窄接口（与 AsBizError 判定面一致）
+	if stderrors.As(stderrors.New("plain"), &sc) {
+		t.Error("plain error 不应命中 StatusCode() int 窄接口")
+	}
+}
