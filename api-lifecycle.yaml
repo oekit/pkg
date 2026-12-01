@@ -140,7 +140,7 @@ packages:
   - pkg: contextx
     level: Stable
     since: v0.61.0
-    reason: 上下文原语，实测消费方 11 个仓（40 处 import；oekit/concurrency 17 处、oekit/registry 6 处、oekit/network 5 处），判据面未变。
+    reason: 上下文原语，实测消费方 11 个仓（40 处 import；oekit/concurrency 17 处、oekit/registry 6 处、oekit/network 5 处）。v0.69.0 谓词族补全（pkg#650）：IsCanceled/IsTimeout 窄变体——只取消/只超时是通用消费形态，联合谓词 IsCancellation 无法表达「后台循环超时留日志」「超时回落取消不回落」两类正确用法；additive，既有面零变化。
   - pkg: ctxscope
     level: Stable
     since: v0.61.0
