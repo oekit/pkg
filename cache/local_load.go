@@ -250,6 +250,23 @@ func (c *LocalCache[T]) generation(key string) uint64 {
 	return c.gens[key]
 }
 
+// GenerationSnapshot 捕获 key 当前世代快照（InvalidationGuard 能力实现，
+// 2026-12-02 第七轮审计·数据族 条目 1——#200 世代机制的导出形态，供组合层
+// 如 data/twolevel 的 L1 回填经类型断言探测选用）。
+// 世代由一切写路径推进（见 bumpGen）；从未写过的 key 快照为 0 值 Generation。
+// 内存实现恒返回 nil error。
+func (c *LocalCache[T]) GenerationSnapshot(ctx context.Context, key string) (Generation, error) {
+	return Generation(c.generation(key)), nil
+}
+
+// SetIfUnchanged 世代未变时按默认 TTL 写入真值条目（InvalidationGuard 能力
+// 实现）：内部委托 setWithTTLIfGen——「复查世代 + 写入」在同一写锁区间内
+// 原子完成。世代已变（快照后该 key 被 Del/覆盖写/Clear 推进过世代）返回
+// false 且不写入（纯无操作）。
+func (c *LocalCache[T]) SetIfUnchanged(ctx context.Context, key string, value *T, gen Generation) (bool, error) {
+	return c.setWithTTLIfGen(key, value, c.cfg.TTL, uint64(gen)), nil
+}
+
 // bumpGen 推进 key 的世代（#200；调用方需持写锁）。
 // 世代取值来自全局单调序列 genSeq——永不复用，Clear 之后新写入的世代
 // 不会与任何在途回源捕获过的旧世代相等（相等是「可以回填」的判据，

@@ -261,3 +261,92 @@ func TestSingleFlightCache_GetOrLoadLeaderCancelDoesNotFailWaiter(t *testing.T) 
 		t.Fatalf("waiter 不应被 leader 取消连坐，got (%v, %v)", waiterVal, waiterErr)
 	}
 }
+
+// TestSingleFlightCache_RefreshLeaderCancelDoesNotFailWaiter 钉住 Refresh 闭包
+// 与 GetOrLoad 同套 #566 纪律（2026-12-02 第七轮审计·数据族 条目 4e）：共享
+// 刷新跑在 WithoutCancel + [sharedLoadTimeout] 上界上。leader 的 ctx 在刷新
+// 中被取消，刷新本身不受影响，同批等待的 Refresh 拿到正常结果——旧实现把
+// leader ctx 直接交给 inner.Refresh，取消后全员共享失败且缓存不回填。
+func TestSingleFlightCache_RefreshLeaderCancelDoesNotFailWaiter(t *testing.T) {
+	type ctxKey struct{}
+	type observed struct {
+		err         error
+		hasDeadline bool
+		remaining   time.Duration
+		value       any
+	}
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	observedCh := make(chan observed, 4)
+
+	inner := NewLocalCache(LocalConfig[string]{
+		TTL: time.Minute,
+		Source: func(ctx context.Context, key string) (*string, error) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			deadline, hasDeadline := ctx.Deadline()
+			remaining := time.Duration(0)
+			if hasDeadline {
+				remaining = time.Until(deadline)
+			}
+			observedCh <- observed{
+				err:         ctx.Err(),
+				hasDeadline: hasDeadline,
+				remaining:   remaining,
+				value:       ctx.Value(ctxKey{}),
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return ptr("refreshed"), nil
+		},
+	})
+	t.Cleanup(func() { _ = inner.Close(context.Background()) })
+	sf := NewSingleFlightCache(inner)
+
+	leaderCtx, cancelLeader := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "kept"))
+	var wg sync.WaitGroup
+	var leaderVal *string
+	var leaderErr error
+	wg.Go(func() {
+		leaderVal, leaderErr = sf.Refresh(leaderCtx, "k")
+	})
+	<-started // leader 已在 inner.Refresh 的 Source 里
+
+	var waiterVal *string
+	var waiterErr error
+	wg.Go(func() {
+		waiterVal, waiterErr = sf.Refresh(context.Background(), "k")
+	})
+	// 给 waiter 时间进入 flight 等待（leader 仍卡在 release 前）。
+	time.Sleep(20 * time.Millisecond)
+
+	cancelLeader() // leader 断开/超时
+	close(release) // 放行共享刷新
+	wg.Wait()
+
+	obs := <-observedCh
+	if obs.err != nil {
+		t.Fatalf("共享刷新被 leader 取消连坐（应跑在 WithoutCancel 上）: %v", obs.err)
+	}
+	if !obs.hasDeadline {
+		t.Fatal("共享刷新应有有界超时（deadline）")
+	}
+	if obs.remaining <= 0 || obs.remaining > sharedLoadTimeout {
+		t.Fatalf("共享刷新剩余预算 = %v，应在 (0, %v] 内", obs.remaining, sharedLoadTimeout)
+	}
+	if obs.value != "kept" {
+		t.Fatalf("WithoutCancel 应保留 ctx 取值，got %v", obs.value)
+	}
+
+	if leaderErr != nil || leaderVal == nil || *leaderVal != "refreshed" {
+		t.Fatalf("leader 应拿到共享刷新结果，got (%v, %v)", leaderVal, leaderErr)
+	}
+	if waiterErr != nil || waiterVal == nil || *waiterVal != "refreshed" {
+		t.Fatalf("waiter 不应被 leader 取消连坐，got (%v, %v)", waiterVal, waiterErr)
+	}
+}

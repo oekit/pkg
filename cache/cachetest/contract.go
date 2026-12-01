@@ -61,10 +61,11 @@ func Comparable[T comparable]() Contract[T] {
 	}
 }
 
-// Run 跑完整契约场景（9 个子测试，任何子测试失败即实现违反契约）。
+// Run 跑完整契约场景（10 个子测试，任何子测试失败即实现违反契约）。
 //
 // factory 每个场景调用一次，用套件给定的 source 构造全新被测缓存
-// （source 的行为——返回值/计数——由各场景闭包控制，factory 原样注入即可）；
+// （source 的行为——返回值/计数——由各场景闭包控制，factory 原样注入即可；
+// 场景 10 传入 nil source——实现必须如实构造「无回源配置」的缓存）；
 // 被测缓存的后台资源由 factory 经 t.Cleanup 清理。
 //
 // 每个子测试覆盖一条必须跨实现一致的语义：
@@ -79,6 +80,9 @@ func Comparable[T comparable]() Contract[T] {
 //  8. concurrent_mixed_ops    并发混合读写删无 panic（配合 -race 检测数据竞争）
 //  9. nil_ctx_treated_as_background  nil ctx 按 Background 处理，回源/命中/
 //     写删全路径不 panic，Source 收到归一后的非 nil ctx（#554）
+//  10. refresh_source_not_configured 未配置回源时 Refresh 入口 fail-fast 返回
+//     error，绝不静默清缓存后返回 (nil, nil)（redisx#215 口径的跨后端钉，
+//     2026-12-02 第七轮审计·数据族 条目 2）
 func Run[T any](t *testing.T, c Contract[T], factory func(t *testing.T, source cache.SourceFunc[T]) cache.CacheAside[T]) {
 	t.Helper()
 
@@ -91,6 +95,7 @@ func Run[T any](t *testing.T, c Contract[T], factory func(t *testing.T, source c
 	t.Run("refresh", func(t *testing.T) { runRefresh(t, c, factory) })
 	t.Run("concurrent_mixed_ops", func(t *testing.T) { runConcurrent(t, c, factory) })
 	t.Run("nil_ctx_treated_as_background", func(t *testing.T) { runNilCtx(t, c, factory) })
+	t.Run("refresh_source_not_configured", func(t *testing.T) { runRefreshSourceNotConfigured(t, c, factory) })
 }
 
 // unusedSource 返回"被调用即失败"的 source，用于不回源的场景。
@@ -470,5 +475,37 @@ func runNilCtx[T any](t *testing.T, c Contract[T], factory func(t *testing.T, so
 	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
 	if err := cc.Del(nil, "cachetest-nilctx-set"); err != nil {
 		t.Fatalf("nil ctx Del 应按 Background 处理，got %v", err)
+	}
+}
+
+// runRefreshSourceNotConfigured 场景 10：未配置任何回源（factory 收到 nil
+// source）时 Refresh 必须**入口 fail-fast 返回 error**——绝不能走「先 Del
+// 再 GetOrLoad、GetOrLoad 返回 (nil, nil)」的路径把静默清缓存伪装成刷新
+// 成功（redisx#215 口径的跨后端契约钉，2026-12-02 第七轮审计·数据族 条目 2）。
+//
+// 纯缓存用法（只配 TTL/Prefix，Set/Get 完全合法）按 godoc 字面调 Refresh
+// 是合法的编程错误面，必须在入口可见地失败。本场景只钉「Refresh 不返回
+// (nil, nil)」——不钉「失败时条目是否保留」（组合层 Refresh 可能按自身
+// 语义先清 L1，条目存活性是实现文档的事，不是跨实现契约）。
+func runRefreshSourceNotConfigured[T any](t *testing.T, c Contract[T], factory func(t *testing.T, source cache.SourceFunc[T]) cache.CacheAside[T]) {
+	t.Helper()
+	v0 := c.NewValue(0)
+	// factory 收到 nil source：实现必须如实构造「无回源配置」的缓存
+	// （Source/SourceWithTTL 均空）——若 factory 替 nil 回填缺省 source，
+	// 本场景对它失真，需修 factory 而不是放宽断言。
+	cc := factory(t, nil)
+	ctx := context.Background()
+
+	// 预置条目（Set 不依赖回源配置，纯缓存用法合法）
+	if err := cc.Set(ctx, "cachetest-refresh-nosrc", v0); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	got, err := cc.Refresh(ctx, "cachetest-refresh-nosrc")
+	if err == nil {
+		t.Fatalf("未配置回源时 Refresh 必须 fail-fast 返回 error（不得静默清缓存后返回 (nil, nil)），got (%+v, nil)", got)
+	}
+	if got != nil {
+		t.Fatalf("Refresh fail-fast 时不得返回值，got %+v", got)
 	}
 }

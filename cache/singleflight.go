@@ -12,10 +12,11 @@ import (
 )
 
 // sharedLoadTimeout 是 GetOrLoad 合并回源（leader 执行、全体 waiter 共享）
-// 的执行上界（#566）。
+// 与 Refresh 合并刷新（2026-12-02 第七轮审计·数据族 条目 4e——Refresh 闭包
+// 同套本纪律）的执行上界（#566）。
 //
-// 共享回源跑在 context.WithoutCancel 上：leader 断开/超时不再把取消传染
-// 给同批 waiter，也不至于让一次回源因最早到达的请求退出而失败。但
+// 共享回源/刷新跑在 context.WithoutCancel 上：leader 断开/超时不再把取消
+// 传染给同批 waiter，也不至于让一次回源因最早到达的请求退出而失败。但
 // WithoutCancel 也剥掉了 deadline——没有上界时，一个 hung source 会永久
 // 占住 flight 键，所有后续同 key 调用（包括预算更长的健康请求）一起挂死。
 //
@@ -375,9 +376,20 @@ const refreshFlightKeyPrefix = "\x00refresh:"
 // 都是删除重建）；与进行中的 GetOrLoad 不合并——否则强刷退化为加入当前
 // 加载，返回旧值。Refresh 只对构造期 Source 的形态有意义（与
 // GetOrLoadWithSource 不同，这里无逐调用参数，按 key 合并安全）。
+//
+// 共享刷新的生命周期（2026-12-02 第七轮审计·数据族 条目 4e，对齐 GetOrLoad
+// 的 #566 纪律）：flight 闭包在 context.WithoutCancel(ctx) 上执行并套
+// [sharedLoadTimeout] 上界——leader 断开/超时不再把取消传染给同批等待的
+// Refresh，hung source 也不会永久占住 flight 键。首轮结果仍由全体调用方
+// 共享（含 leader 自己）。
 func (sf *SingleFlightCache[T]) Refresh(ctx context.Context, key string) (*T, error) {
 	val, err := sf.flight.Do(ctx, refreshFlightKeyPrefix+key, func(ctx context.Context) (*T, error) {
-		return sf.inner.Refresh(ctx, key)
+		// #566 同款纪律：共享刷新与 leader 生命周期解耦（取值保留、取消/
+		// 超时剥离），再套有界超时——等待者不被先到者的断开连坐，故障源
+		// 也不永久占键。
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedLoadTimeout)
+		defer cancel()
+		return sf.inner.Refresh(refreshCtx, key)
 	})
 	if err != nil {
 		return nil, err

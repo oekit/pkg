@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/gosafe"
 	"github.com/oekit/pkg/internal/logkv"
 )
@@ -551,6 +552,10 @@ var _ BatchHitGetter[int] = (*LocalCache[int])(nil)
 // 编译期能力契约：LocalCache 具备非删除式读取能力（pkg#72）。
 var _ PeekGetter[int] = (*LocalCache[int])(nil)
 
+// 编译期能力契约：LocalCache 具备世代守卫写入能力（InvalidationGuard，
+// 2026-12-02 第七轮审计·数据族 条目 1——#200 世代机制的导出形态）。
+var _ InvalidationGuard[int] = (*LocalCache[int])(nil)
+
 // Exists 检查缓存是否存在。
 func (c *LocalCache[T]) Exists(ctx context.Context, key string) (bool, error) {
 	c.mu.RLock()
@@ -570,7 +575,18 @@ func (c *LocalCache[T]) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 // Refresh 刷新缓存（删除后重新从 Source 加载）。
+//
+// 必须配置 Source/SourceWithTTL——两者均空时**入口 fail-fast 返回 error**
+// （2026-12-02 第七轮审计·数据族 条目 2，与 redisx#215 的 RedisCache.Refresh
+// 文案与口径对齐）：纯缓存用法（只配 TTL/MaxSize，Set/Get 完全合法）按
+// godoc 字面调 Refresh 时，旧实现先 Del 再走 GetOrLoad，而 GetOrLoad 在
+// 无回源配置时返回 (nil, nil)——调用方拿到「刷新完成、值为 nil」，实际
+// 缓存已被清空且永不回源（把 nil 当「数据不存在」写回业务层即静默数据
+// 丢失）。在 Del 之前拦截：纯缓存用法下调用方的既有条目不被误清。
 func (c *LocalCache[T]) Refresh(ctx context.Context, key string) (*T, error) {
+	if c.cfg.Source == nil && c.cfg.SourceWithTTL == nil {
+		return nil, errors.New("cache Refresh: Source not configured")
+	}
 	if e := c.Del(ctx, key); e != nil {
 		cacheLogger().Warn("local cache refresh del failed", "key", key, logkv.ErrKey, e)
 	}
