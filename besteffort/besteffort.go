@@ -1,6 +1,9 @@
 // Package besteffort 提供「弃子限时」执行原语：到点向调用方返回超时，
 // fn 在后台 goroutine 继续至自然完成。
 //
+// 生命周期: Experimental——首个生产消费方（distlock 释放纪律）刚落地，API 面
+// 未经过第二轮消费方打磨；晋升见 api-lifecycle.yaml 理由段。
+//
 // # 为什么存在（redisx#296 基准裁决）
 //
 // go-redis v9 在 Options.ContextTimeoutEnabled=false（默认）时，调用方
