@@ -21,6 +21,10 @@ import "context"
 // ⚠️ 只做 nil 归一，不做其它「修复」：已取消 / 已过期的 ctx 原样透传
 // （调用方要的是「别 panic」，不是「复活取消信号」——把取消中的 ctx 换成
 // Background 会吞掉上游的超时与取消语义，恰是本函数要避免的事故）。
+//
+// 对账锚点：logx.CtxOrBackground 是本函数的 stdlib-only 副本（logx 根包
+// 纯 stdlib、无法 import 本仓，#168 注记）——行为逐字等价，一侧语义变更
+// 须两处同步（2026-12-01 基础族审计条目 4）。
 func OrBackground(ctx context.Context) context.Context {
 	if ctx == nil {
 		return context.Background()

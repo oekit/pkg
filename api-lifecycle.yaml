@@ -253,3 +253,8 @@ symbols:
     since: v0.53.0
     reason: 已委托 stdlib slices.Chunk + slices.Collect（#536d）——stdlib 返回迭代器（Go 1.23），本符号返回切片且 n<1 返回 nil（stdlib 是 panic），委托前拦截保持兼容面；移除前需确认调用方已迁移迭代器形态。
     replacement: stdlib:slices.Chunk
+  - pkg: contextx
+    symbol: ValueOnlyFrom
+    since: v0.67.0
+    reason: stdlib context.WithoutCancel（Go 1.21+）的手工复刻，语义逐项等价（Value 透传/Done/Err/Deadline 剥离/nil parent panic）；全矩阵生产面零调用方（pkg/distlock、concurrency/singleflight 均已采 WithoutCancel 单源），而 contextx/doc.go 仍把它宣传为当前能力——语义重复与宣传失真双重问题（2026-12-01 基础族审计条目 1）。
+    replacement: stdlib:context.WithoutCancel
