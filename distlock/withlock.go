@@ -44,7 +44,15 @@ func WithLock(ctx context.Context, locker Locker, key string, ttl, timeout time.
 // goroutine 永久阻塞，且消费方（etcdx locker）先停安全网再 Unlock，挂起期
 // 没有任何兜底在管锁。恢复 3s 短超时兜底；超时错误走既有「释放失败只记
 // 日志、租约/TTL 到期兜底」路径。包内 var 而非 const：测试注入更短上界用。
-var releaseTimeout = 3 * time.Second
+// ReleaseTimeout 是释放动作的缺省上界（#428）：WithoutCancel 之上再叠
+// 3s 超时，防 etcd/redis 半开连接下 Unlock 永久挂起。导出供各后端
+// （redisx/etcdx distlock）对齐同一纪律——此前 3s 常量在 redisx 与本包
+// 各持一份、etcdx 直调 Unlock 则完全没有上界（2026-12-01 数据族审计
+// 条目 6：同接口换后端「defer unlock(ctx) 是否安全」答案不一致）。
+const ReleaseTimeout = 3 * time.Second
+
+// releaseTimeout 保留可注入形态（测试用），缺省同 ReleaseTimeout。
+var releaseTimeout = ReleaseTimeout
 
 // ReleaseUncancelable 用与 caller ctx 取消状态解耦的 context 释放锁并记录
 // 失败（WithLock 与后端包自组 WithLock 共用的释放纪律单源）。

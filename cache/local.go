@@ -31,9 +31,14 @@ func cacheLogger() *slog.Logger {
 // 保留给自身日志（两边语义：panic 记全局、业务记组件）。
 func goSafe(fn func()) { gosafe.Go(fn) }
 
-// defaultNullTTL 是 NullTTL 未设置（0）时的空值缓存默认 TTL。
-// redis 子包的 RedisCache 与 LocalCache 保持一致的空值缓存默认语义。
-const defaultNullTTL = 1 * time.Minute
+// DefaultNullTTL 是 NullTTL 未设置（0）时的空值缓存默认 TTL——导出单源，
+// redisx/cache 的 RedisCache 与本包 LocalCache 共享同一名（此前 1min 常量
+// 双仓各持一份、靠注释「保持一致」同步，任一侧调整即静默漂移；
+// 2026-12-01 数据族审计条目 5）。
+const DefaultNullTTL = 1 * time.Minute
+
+// defaultNullTTL 是包内历史名（保留为别名，内部调用点不动）。
+const defaultNullTTL = DefaultNullTTL
 
 // localEntry 本地缓存条目。
 // isNull=true 表示 null marker（数据不存在标记，防穿透），value 恒为 nil。

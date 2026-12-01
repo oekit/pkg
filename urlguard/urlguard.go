@@ -27,7 +27,7 @@
 // 2002::/16（6to4——可内嵌任意 IPv4，含私网/回环）、3fff::/20（RFC 9637 文档段，
 // IPv6 侧 TEST-NET）、5f00::/16（RFC 9602 SRv6 SID）、100:0:0:1::/64（RFC 9780
 // dummy prefix）——后三条是 IANA 注册表在 #75 收口之后新登记的条目（#297），
-// 与同生态 oekit/core/network 的 ipv6SpecialCIDRs 对账维护。
+// 对账现状：oekit/core/network 已改引本清单单源（core#132，其本地清单已删）——本清单是唯一事实源，不再双向对账（2026-12-01 基础族审计勘误：原注记的对账关系已随收敛消失）。
 //
 // exotic IPv4 字面量形态（0x7f000001 / 0177.0.0.1 / 127.1 / 2130706433）一律拒绝：
 // 标准库 net.ParseIP 不认它们，但宽松解析器（cgo resolver 的 inet_aton 语义、
