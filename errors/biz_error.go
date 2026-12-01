@@ -106,6 +106,32 @@ func (e *BizError) String() string {
 	return e.Error()
 }
 
+// StatusCode 实现 `StatusCode() int` 窄接口，供消费方经 errors.As 探测读取
+// HTTP 状态码（首户：middleware BearerTokenAuth/SmartAuth 的
+// classifyVerifyError 状态码面，middleware#365 家族接线——此前全矩阵该
+// 接口零实现，TokenVerifier 返回的 NewUnauthorizedError 被 401/403/500
+// 哨兵二分法吞成 500）。
+//
+// 语义（与消费方的两侧契约）：
+//   - HTTPCode != 0：直传 HTTPCode——显式两码错误（NewBizErrorWithStatus/
+//     命名工厂）里 HTTPCode 即权威值；
+//   - HTTPCode == 0：返回 0——「未指定」是显式信号而非可推导缺省。
+//     BizCode → HTTP 的推导归 middleware.StatusMapper（HTTP 对齐码直传、
+//     其余归 400，且运行时可经 SetStatusMapper 替换），pkg 是零依赖仓
+//     无法引用该动态面，复制推导只会造成第二份会漂移的口径，故不在此
+//     重复；
+//   - 消费方契约：读到 0 视为「错误未表达 HTTP 状态」，回退自身分型/
+//     推导路径（如 mw.classifyVerifyError 落哨兵分型、mw.Fail 落
+//     StatusMapper）——0 永不直接当 HTTP 状态码写出。
+//
+// nil 接收者不 panic（与 Error/Unwrap 的 typed-nil 防御同款），返回 0。
+func (e *BizError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.HTTPCode
+}
+
 // NewBizError 创建一个自定义业务码错误，HTTPCode 留空（0），
 // handler 层会经 StatusMapper 从 BizCode 推导 HTTP 状态码。
 //
