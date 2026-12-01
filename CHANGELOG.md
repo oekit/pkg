@@ -2,7 +2,7 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
-## [v0.68.2] - 2026-12-02
+## [v0.68.2] — 2026-12-02
 
 - chore: 补齐 v0.68.1 版本节——上一个已发布 tag（v0.68.1）的 CHANGELOG 快照缺本版段（tag 快照不可变，#234 门禁勘误），本版补上。v0.68.0/v0.68.1 内容同 v0.68.0（besteffort 原语 + distlock 释放纪律升级，详见 v0.68.0 节）；本版无代码变更
 
