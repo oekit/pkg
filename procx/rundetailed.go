@@ -5,12 +5,12 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/oekit/pkg/gosafe"
 
 	"github.com/oekit/pkg/errors"
 )
@@ -168,7 +168,10 @@ func startAndWait(cmd *exec.Cmd, stdin []byte, group processGroup, name string) 
 	if stdinPipe != nil {
 		// 异步写：子进程不读 stdin 且长寿时，同步 Write 会满管道阻塞到超时才进
 		// Wait，错误分类被拖死。进程退出/被杀后 Write 得 EPIPE 自然收口。
-		goSafe(func() {
+		// 安全 goroutine 单源 pkg/gosafe.Go（同仓底座原语；此前包内私写第二份
+		// 「最小 GoSafe」且立论「pkg 没有 logger 面」已失真——gosafe 用 stdlib slog，
+		// 同 module 零依赖红线内。timertask 同构问题已按此路径收编）。
+		gosafe.Go(func() {
 			_, _ = stdinPipe.Write(stdin)
 			_ = stdinPipe.Close()
 		})
@@ -353,19 +356,4 @@ func exitStatus(err error) int {
 		return ee.ExitCode()
 	}
 	return -1
-}
-
-// goSafe 包内安全 goroutine（本仓零依赖底座不能引 oekit/concurrency——它
-// 反向依赖本仓，会成环；同型先例见本仓 CHANGELOG「async.GoSafe→包内 goSafe」）。
-// panic 收编落 stderr：pkg 没有 logger 面，stderr 是零依赖前提下的观测出口。
-// 服务 startAndWait 的 stdin 异步写入 goroutine。
-func goSafe(fn func()) {
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				fmt.Fprintf(os.Stderr, "procx: goroutine panic recovered: %v\n%s", r, debug.Stack())
-			}
-		}()
-		fn()
-	}()
 }
