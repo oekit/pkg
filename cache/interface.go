@@ -63,8 +63,11 @@ import (
 //	  - 复核写入档（Redis 后端，redisx#303）：Del/Set 族写面同管道 bump
 //	    世代键，回填经 Lua 代数比对（gen 未变才 SET，变了整笔放弃）——
 //	    见 redisx/cache/generation.go 及其 backfill_race_test.go。
-//	跨实现通用语义由 cachetest 契约套件钉住（pkg/cache/cachetest，
-//	data/cachetest 门面同套转发）。
+//	跨实现通用语义由 cachetest 契约套件钉住（pkg/cache/cachetest 的第 11
+//	场景 backfill_vs_write_invalidation，data/cachetest 门面同套转发）——
+//	**仲裁权归套件**，本包 invalidation_race_test.go 与 redisx 的
+//	backfill_race_test.go 是实现级回归，降为补充（2026-12-02 第七轮审计·
+//	数据族 Lane-2 条目 6）。
 //
 // TTL 来源：
 //

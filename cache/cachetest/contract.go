@@ -61,11 +61,13 @@ func Comparable[T comparable]() Contract[T] {
 	}
 }
 
-// Run 跑完整契约场景（10 个子测试，任何子测试失败即实现违反契约）。
+// Run 跑完整契约场景（11 个子测试，任何子测试失败即实现违反契约）。
 //
 // factory 每个场景调用一次，用套件给定的 source 构造全新被测缓存
 // （source 的行为——返回值/计数——由各场景闭包控制，factory 原样注入即可；
-// 场景 10 传入 nil source——实现必须如实构造「无回源配置」的缓存）；
+// 场景 10 传入 nil source——实现必须如实构造「无回源配置」的缓存；
+// 场景 11 是例外：4 个嵌套交错子场景各调 factory 一次，且由套件**先造
+// wrapper source、factory 返回之后**回填失效钩子——形态裁决见 invalidation.go）；
 // 被测缓存的后台资源由 factory 经 t.Cleanup 清理。
 //
 // 每个子测试覆盖一条必须跨实现一致的语义：
@@ -83,6 +85,11 @@ func Comparable[T comparable]() Contract[T] {
 //  10. refresh_source_not_configured 未配置回源时 Refresh 入口 fail-fast 返回
 //     error，绝不静默清缓存后返回 (nil, nil)（redisx#215 口径的跨后端钉，
 //     2026-12-02 第七轮审计·数据族 条目 2）
+//  11. backfill_vs_write_invalidation 回填 vs 写后失效（4 个嵌套交错子场景：
+//     Del 落在 Source 执行中 / 覆盖写落在 Source 执行中 / null marker 路径 /
+//     无失效负向控制）——Source 返回的旧值不得在失效之后出现在缓存，
+//     2026-12-02 第七轮审计·数据族 Lane-2 条目 6（实现级回归降为补充，
+//     仲裁权归本套件；详见 invalidation.go）
 func Run[T any](t *testing.T, c Contract[T], factory func(t *testing.T, source cache.SourceFunc[T]) cache.CacheAside[T]) {
 	t.Helper()
 
@@ -96,6 +103,7 @@ func Run[T any](t *testing.T, c Contract[T], factory func(t *testing.T, source c
 	t.Run("concurrent_mixed_ops", func(t *testing.T) { runConcurrent(t, c, factory) })
 	t.Run("nil_ctx_treated_as_background", func(t *testing.T) { runNilCtx(t, c, factory) })
 	t.Run("refresh_source_not_configured", func(t *testing.T) { runRefreshSourceNotConfigured(t, c, factory) })
+	t.Run("backfill_vs_write_invalidation", func(t *testing.T) { runBackfillVsWriteInvalidation(t, c, factory) })
 }
 
 // unusedSource 返回"被调用即失败"的 source，用于不回源的场景。
