@@ -18,7 +18,8 @@ import (
 
 // TestContract_LocalCache 跑 cachetest 契约套件（LocalCache 直连）。
 // 通用语义（miss (nil,nil)、往返/覆盖、显式 TTL、Del 幂等、回填计数、
-// null marker、Refresh、并发混合）由套件固化，本包不再重复编写。
+// null marker、Refresh、并发混合、nil ctx、Refresh fail-fast、回填 vs 写后
+// 失效仲裁——第 11 场景）由套件固化，本包不再重复编写。
 func TestContract_LocalCache(t *testing.T) {
 	cachetest.Run(t, cachetest.Comparable[int](), func(t *testing.T, source cache.SourceFunc[int]) cache.CacheAside[int] {
 		c := cache.NewLocalCache(cache.LocalConfig[int]{TTL: 5 * time.Minute, Source: source})
