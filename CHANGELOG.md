@@ -2,6 +2,12 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.69.0] — 2026-12-04
+
+- feat(besteffort): 契约单义化——取消返回 ctx.Err 而非 TimeoutError、panic 收编 errors.Recovered 单源、select 同刻偏向结果（#663，第七轮审计 Lane1 P0；预检实证双 FAIL）；随车 errors.BizError 实现 StatusCode() int（HTTPCode 直传/0 值不推导，#662）+ cache.InvalidationGuard 世代守卫能力接口导出 + Refresh 未配源 fail-fast（#664）+ cachetest 第 11 场景「回填 vs 写后失效」四子交错仲裁（#674 三仓接入）+ contextx.IsCanceled/IsTimeout 谓词族（#659）
+
+关联问题单：pkg#663。
+
 ## [v0.68.2] — 2026-12-02
 
 - chore: 补齐 v0.68.1 版本节——上一个已发布 tag（v0.68.1）的 CHANGELOG 快照缺本版段（tag 快照不可变，#234 门禁勘误），本版补上。v0.68.0/v0.68.1 内容同 v0.68.0（besteffort 原语 + distlock 释放纪律升级，详见 v0.68.0 节）；本版无代码变更
