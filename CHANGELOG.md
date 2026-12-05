@@ -2,6 +2,12 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.70.1] — 2026-12-06
+
+- ci: API 生命周期门禁的判据源改用本仓声明的不可变 SHA（data/matrix_tools_ref）——删掉远端已不存在的 feat/pkg-api-lifecycle-gate 回退项，判据源不再随 matrix-tools 的 main 漂移，取源失败可见（#398）
+
+关联问题单：pkg#398。
+
 ## [v0.70.0] — 2026-12-06
 
 - **BREAKING**（api-lifecycle remove 期限履约）：删除 `slicex.Contains`/`slicex.Index`（迁 `slices.Contains`/`slices.Index`，stdlib 同形）与 `contextx.ValueOnlyFrom`（迁 `context.WithoutCancel`，Value 透传/Done·Err·Deadline 剥离/nil parent panic 逐项等价）；api-lifecycle.yaml 同步删登记（删符号同步删登记，不得只改 remove 续期）；slicex.Chunk 保留至 v0.71.0。矩阵内外 grep 零编译级调用。
