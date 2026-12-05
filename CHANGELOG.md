@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.69.1] — 2026-12-05
+
+- feat(httpjson): Retry-After 解析器定为全矩阵规范单源（RFC 7231）——新增 `ParseRetryAfter(v, now) (time.Duration, bool)`：非负 delta-seconds（含 0=立即重试，与未携带可区分）、HTTP-date 三格式（过去钳 0 仍 true）、非法/缺失/负数/溢出 (0,false)；溢出在乘秒前封死 int64 回绕。配套 concurrency/retry/httpx 同 PR 改薄委托，44 项输入差分零差异。
+
 ## [v0.69.0] — 2026-12-04
 
 - feat(besteffort): 契约单义化——取消返回 ctx.Err 而非 TimeoutError、panic 收编 errors.Recovered 单源、select 同刻偏向结果（#663，第七轮审计 Lane1 P0；预检实证双 FAIL）；随车 errors.BizError 实现 StatusCode() int（HTTPCode 直传/0 值不推导，#662）+ cache.InvalidationGuard 世代守卫能力接口导出 + Refresh 未配源 fail-fast（#664）+ cachetest 第 11 场景「回填 vs 写后失效」四子交错仲裁（#674 三仓接入）+ contextx.IsCanceled/IsTimeout 谓词族（#659）
