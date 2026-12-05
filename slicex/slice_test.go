@@ -5,27 +5,6 @@ import (
 	"testing"
 )
 
-func TestContains(t *testing.T) {
-	if !Contains([]string{"a", "b", "c"}, "b") {
-		t.Error("expected true")
-	}
-	if Contains([]string{"a", "b"}, "d") {
-		t.Error("expected false")
-	}
-	if !Contains([]int{1, 2, 3}, 2) {
-		t.Error("expected true")
-	}
-}
-
-func TestIndex(t *testing.T) {
-	if Index([]string{"a", "b", "c"}, "b") != 1 {
-		t.Error("expected 1")
-	}
-	if Index([]string{"a", "b"}, "d") != -1 {
-		t.Error("expected -1")
-	}
-}
-
 func TestUnique(t *testing.T) {
 	got := Unique([]int{1, 1, 2, 3, 2})
 	expected := []int{1, 2, 3}

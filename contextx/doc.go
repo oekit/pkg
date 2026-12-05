@@ -4,7 +4,7 @@
 // 但不继承请求的取消/超时——否则请求结束时后台任务被连带取消，
 // 或 deadline 已近乎耗尽导致后台任务立刻失败。该诉求的解法是 stdlib
 // context.WithoutCancel（Go 1.21+）：本包历史上的 ValueOnlyFrom 是它的
-// 手工复刻，现已 Deprecated（见 api-lifecycle.yaml symbols 段）。
+// 手工复刻，已于 v0.70.0 移除（迁移：机械替换为 context.WithoutCancel）。
 //
 //	bgCtx := context.WithoutCancel(reqCtx)
 //	async.GoSafe(func() { process(bgCtx, payload) })
