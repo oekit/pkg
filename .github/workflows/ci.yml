@@ -49,6 +49,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # remove（删除期限）判据要读**顶层 vX.Y.Z tag**：checkout 默认
+          # fetch-depth: 1 且不取 tag ⇒ 门禁判不了最新版本。全史检出不贵
+          # （pkg 仓小），换「到期未删」这一面可判。
+          fetch-depth: 0
       - name: 取判据脚本（治理仓 matrix-tools）
         # 先试 matrix-tools 的门禁分支（判据本体尚在 PR 阶段的窗口期），
         # 取不到再退 main（判据已合入后的常态）。两处都取不到 ⇒ 本 job 判红——
