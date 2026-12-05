@@ -118,42 +118,72 @@ func (t RetryAfterTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, err
 }
 
-// parseRetryAfter 解析 Retry-After：延迟秒数（整数）或 HTTP-date。无法解析
-// 或数值荒谬（乘进 time.Duration 必然溢出）返回 0。
-//
-// 秒数形态在乘进 time.Duration 之前先封死溢出入口：secs 来自 Atoi 无上界，
-// 直接乘 time.Second 会让 int64 纳秒回绕——超大建议可能溢出成毫秒级小正值，
-// 恰好穿透 SelectRetryDelay 的「≤5min 才采信」闸（#343：建议「等 5.8 亿年」
-// 被算成「等 0.29 秒」反被采信）。
-//
-// 但**可信上界的判定不在这里**（#363）：MaxServerRetryAfter 的声明是「超过
-// 5 分钟的建议不直接采信」、SelectRetryDelay 的规则是「≤5min 或 < 本地曲线
-// 才采信，否则本地曲线」——两者的前提都是「超钳制的建议值存在、在取舍层
-// 被降级」。parse 层若把超钳制值折叠成 0，秒数形态的超钳制建议永远到不了
-// 取舍层（SelectRetryDelay 超钳制分支不可达），且下游无法区分「无建议」与
-// 「建议超钳制」（oagentkit/agent/agentrun 的 Retry-After 门控实测被此盲掉）。
-// 故这里只拦「无法表示的荒谬值」，可表示的值一律原样捕获，采信与否交回
-// SelectRetryDelay（捕获不改写、取舍才钳制）。
-const maxSafeParseSecs = 9223372036 // int64 纳秒上界 9223372036854775807 ÷ 1e9 向下取整；更大的秒数必然回绕
+// maxSafeParseSecs 是 delay-seconds 折算成 time.Duration 的可表示上界：
+// int64 纳秒上界 9223372036854775807 ÷ 1e9 向下取整（约 292 年），更大的
+// 秒数裸乘必然回绕（负值或毫秒级小正值），必须在乘法前拒绝（#213/#215/#343）。
+const maxSafeParseSecs int64 = 9223372036
 
-func parseRetryAfter(v string) time.Duration {
+// ParseRetryAfter 解析 Retry-After 头值（RFC 7231 §7.1.1.1/§7.1.1.2），是
+// 全矩阵唯一规范实现——concurrency/retry/httpx.ParseRetryAfter 薄委托至此。
+// 值先做 OWS 修剪（与 RetryableWithHeaders 的 #26 口径一致：自造 header 等
+// 来源可能带前导/尾随空白）。
+//
+// 语义裁决（收编两份历史实现后钉死的单一口径）：
+//
+//   - delay-seconds：非负整数，**含 "0"**。合法，返回 (0, true)——RFC 7231
+//     的 0 秒即「立即重试」，与「未携带」必须可区分；
+//   - HTTP-date：接受 IMF-fixdate（必须）以及废弃的 RFC 850 / asctime
+//     （兼容），延迟 = date - now；过去或恰为 now 的时刻归 0 但 ok=true
+//     （立即重试，不取负）；
+//   - 非法值 / 缺失（空串、纯空白）：返回 (0, false)，调用方走计算退避；
+//   - 负数秒数与超长秒数（折算 time.Duration 会溢出，> maxSafeParseSecs）
+//     是坏值，返回 (0, false)——不钳 0，避免把「让等几个世纪」误当成立即
+//     重试，也避免裸乘回绕后以 ok=true 出货荒谬时长（#343）。
+//
+// 返回 bool 而非 error 承载 presence：true 表示头携带了可解析建议（0 也是
+// 建议）；false 表示没有建议，与 retry.Config.DelayHint 的 ok=false 路径同
+// 口径。钳制（MaxServerRetryAfter 上限、本地退避取舍）由 SelectRetryDelay
+// 等调用方执行——本原语只负责「头值→时长」的忠实解析，超可信上界但可表示
+// 的值原样返回（#363：捕获与取舍分离，「超钳制」与「无建议」保持可区分）。
+//
+// now 供 date 形态求差，常规调用传 time.Now()。判可重试 → 解析 → 构造建议
+// 的完整链路：
+//
+//	if httpx.RetryableWithHeaders(resp.StatusCode, resp.Header) {
+//	    if d, ok := httpjson.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+//	        cfg.DelayHint = func(error) (time.Duration, bool) { return d, true }
+//	    }
+//	}
+func ParseRetryAfter(v string, now time.Time) (time.Duration, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
-		return 0
+		return 0, false
 	}
+	// 形态一：delay-seconds。Atoi 接受符号前缀（"+120" 合法），拒绝小数与
+	// 后缀单位。乘法前判负与上界（#213/#215）：溢出必须死在裸乘之前，不能
+	// 指望下游钳制。
 	if secs, err := strconv.Atoi(v); err == nil {
-		// 溢出防护（#343）：只拦乘 time.Second 必回绕的荒谬值；
-		// 可信上界（MaxServerRetryAfter）由 SelectRetryDelay 在取舍层执行。
-		if secs <= 0 || secs > maxSafeParseSecs {
-			return 0
+		if secs < 0 || int64(secs) > maxSafeParseSecs {
+			return 0, false
 		}
-		return time.Duration(secs) * time.Second
+		return time.Duration(secs) * time.Second, true
 	}
+	// 形态二：HTTP-date。http.ParseTime 依 IMF-fixdate → RFC 850 → asctime
+	// 次序尝试（RFC 7231 §7.1.1.1 要求接收方兼容三种历史形态）。
 	if at, err := http.ParseTime(v); err == nil {
-		d := time.Until(at)
-		if d > 0 {
-			return d
+		d := at.Sub(now)
+		if d < 0 {
+			d = 0
 		}
+		return d, true
 	}
-	return 0
+	return 0, false
+}
+
+// parseRetryAfter 是 ParseRetryAfter 的历史入口（仅返回时长、丢失 presence），
+// 保留签名供既有捕获链路与测试兼容；无法解析/缺失/坏值映射为 0，与旧行为
+// 一致（"0" 的时长同为 0，只是 presence 由新入口承载）。
+func parseRetryAfter(v string) time.Duration {
+	d, _ := ParseRetryAfter(v, time.Now())
+	return d
 }
