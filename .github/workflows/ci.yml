@@ -54,33 +54,64 @@ jobs:
           # fetch-depth: 1 且不取 tag ⇒ 门禁判不了最新版本。全史检出不贵
           # （pkg 仓小），换「到期未删」这一面可判。
           fetch-depth: 0
-      - name: 取判据脚本（治理仓 matrix-tools）
-        # 先试 matrix-tools 的门禁分支（判据本体尚在 PR 阶段的窗口期），
-        # 取不到再退 main（判据已合入后的常态）。两处都取不到 ⇒ 本 job 判红——
-        # **判不了 ≠ 通过**。
+      - name: Determine matrix-tools ref（本仓声明的源状态）
+        id: src
+        # ★ 源状态由**本仓声明**（data/matrix_tools_ref），不是硬编码 main、
+        #   也不是「先试一个分支、取不到再退 main」的回退链。
         #
-        # 每个 ref 克隆到**不同目录名**：失败时不必删目录——「删了再克隆」
-        # 在某些沙箱里会被权限门拦，而「换个名字」不会。目录在 workspace 之内
-        # （actions/checkout 会校验，用 ../ 会直接报错）；里面是 .py 仓
-        # （matrix-tools 无 Go 文件）⇒ 不影响本仓的 go build/vet。
+        #   为什么去掉回退链（oekit/pkg#398）：
+        #   ① 旧链的第一个 ref `feat/pkg-api-lifecycle-gate` **远端已不存在**
+        #      ⇒ CI 每次都要先失败一次 clone 再退到 main，纯浪费；
+        #   ② 更本质：按分支名取源 ⇒ 判据随 matrix-tools 的 main 漂移，
+        #      同一轮 CI 里伞仓（钉 SHA）、站点（钉 SHA）、pkg（跟 main）
+        #      **验的是不同版本的判据**——判据本身成了不可复现的东西；
+        #   ③ 那个分支本身就是这套做法的问题证据：它是为「让 pkg 先用上还在
+        #      PR 阶段的判据」而临时开的，分支一合并/删除回退链就断了一半
+        #      ——现在它已经断了。
+        #
+        #   为什么声明值必须是**不可变 SHA**（与伞仓 oekit/oekit、站点
+        #   oekit.github.io 同一套范式）：分支/tag 会移动，
+        #   「声明值 = 某个提交」才可复现、可审计。伞仓的同类断言见
+        #   oekit/oekit#325（40 位小写十六进制；main / vX.Y.Z / 短 SHA 全拒）。
+        #
+        #   失败语义：文件缺失 / 为空 / 形态非法 ⇒ **直接判红**，
+        #   绝不隐式退回可变的 main（静默退回会把一次漏改变成
+        #   「隐式使用可变治理仓主分支」，判据结论随外部仓库漂移而 CI 不红）。
         run: |
-          set -euo pipefail
-          ok=""
-          for ref in feat/pkg-api-lifecycle-gate main; do
-            dir="matrix-tools-$ref"
-            if git clone --depth 1 --branch "$ref" https://github.com/oekit/matrix-tools.git "$dir" 2>/dev/null; then
-              if [ -f "$dir/scripts/api_lifecycle_gate.py" ]; then
-                echo "::notice::判据取自 matrix-tools@$ref"
-                ok="$dir"
-                break
-              fi
-            fi
-          done
-          if [ -z "$ok" ]; then
-            echo "::error::取不到 API 生命周期判据脚本（两个 ref 都失败）——判不了 ≠ 通过"
+          if [ ! -f data/matrix_tools_ref ]; then
+            echo "::error::缺少 data/matrix_tools_ref——必须显式声明 matrix-tools 源状态，不能隐式退回 main（oekit/pkg#398）"
             exit 1
           fi
-          echo "GATE_DIR=$ok" >> "$GITHUB_ENV"
+          ref=$(tr -d '[:space:]' < data/matrix_tools_ref)
+          if [ -z "$ref" ]; then
+            echo "::error::data/matrix_tools_ref 为空/纯空白——必须显式声明 matrix-tools 源状态，不能隐式退回 main（oekit/pkg#398）"
+            exit 1
+          fi
+          if ! printf '%s\n' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::data/matrix_tools_ref 必须是 40 位小写十六进制提交 SHA（当前：$ref）——分支/tag 会移动，不能作为源状态声明（oekit/pkg#398）"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: 取判据脚本（治理仓 matrix-tools，按本仓声明的不可变 SHA）
+        # ★ 取源**失败必须可见**：旧的 `2>/dev/null` 把 clone 的 fatal 吞掉，
+        #   CI 日志里只表现为「第一个 ref 静默失败」⇒ 排障时看不出
+        #   「判据其实取自 main」这件事。现在不吞 stderr，且显式打出取到的 SHA。
+        #
+        # 克隆到 workspace 内的子目录（actions/checkout 会校验路径必须在
+        # workspace 之内，用 ../ 会直接报错）；里面是 .py 仓（matrix-tools 无
+        # Go 文件）⇒ 不影响本仓的 go build/vet。
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/matrix-tools"
+          git clone --quiet https://github.com/oekit/matrix-tools.git "$dir"
+          git -C "$dir" fetch --quiet origin "${{ steps.src.outputs.ref }}"
+          git -C "$dir" checkout --quiet "${{ steps.src.outputs.ref }}"
+          if [ ! -f "$dir/scripts/api_lifecycle_gate.py" ]; then
+            echo "::error::取到的 matrix-tools 快照里没有 scripts/api_lifecycle_gate.py——判据源不对（判不了 ≠ 通过）"
+            exit 1
+          fi
+          echo "::notice::API 生命周期判据取自 matrix-tools@${{ steps.src.outputs.ref }}（本仓 data/matrix_tools_ref 声明）"
+          echo "GATE_DIR=$dir" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
