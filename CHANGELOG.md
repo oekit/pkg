@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.70.0] — 2026-12-06
+
+- **BREAKING**（api-lifecycle remove 期限履约）：删除 `slicex.Contains`/`slicex.Index`（迁 `slices.Contains`/`slices.Index`，stdlib 同形）与 `contextx.ValueOnlyFrom`（迁 `context.WithoutCancel`，Value 透传/Done·Err·Deadline 剥离/nil parent panic 逐项等价）；api-lifecycle.yaml 同步删登记（删符号同步删登记，不得只改 remove 续期）；slicex.Chunk 保留至 v0.71.0。矩阵内外 grep 零编译级调用。
+
 ## [v0.69.1] — 2026-12-05
 
 - feat(httpjson): Retry-After 解析器定为全矩阵规范单源（RFC 7231）——新增 `ParseRetryAfter(v, now) (time.Duration, bool)`：非负 delta-seconds（含 0=立即重试，与未携带可区分）、HTTP-date 三格式（过去钳 0 仍 true）、非法/缺失/负数/溢出 (0,false)；溢出在乘秒前封死 int64 回绕。配套 concurrency/retry/httpx 同 PR 改薄委托，44 项输入差分零差异。
