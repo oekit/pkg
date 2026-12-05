@@ -25,7 +25,7 @@ func TestContains(t *testing.T) {
 		{"single quote", []string{"it's"}, "it's", true},
 	}
 	// #242：实现转发 stdlib slices.Contains 后，逐项同时钉住两函数一致
-	//（语义单源在 stdlib slices；slicex.Contains 已 Deprecated 委托 stdlib，#536d）。
+	//（语义单源在 stdlib slices，#536d）。
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := Contains(tt.list, tt.str); got != tt.want {

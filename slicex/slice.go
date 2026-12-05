@@ -8,22 +8,6 @@ import (
 	"github.com/oekit/pkg/errors"
 )
 
-// Contains 检查切片中是否包含指定元素。
-//
-// Deprecated: 已委托 stdlib slices.Contains（#536d），语义完全一致。新代码请
-// 直接使用 slices.Contains；本符号保留仅为既有调用方兼容。
-func Contains[T comparable](slice []T, target T) bool {
-	return slices.Contains(slice, target)
-}
-
-// Index 返回元素在切片中的索引，不存在返回 -1。
-//
-// Deprecated: 已委托 stdlib slices.Index（#536d），语义完全一致。新代码请
-// 直接使用 slices.Index；本符号保留仅为既有调用方兼容。
-func Index[T comparable](slice []T, target T) int {
-	return slices.Index(slice, target)
-}
-
 // Unique 去重，保持原始顺序。
 func Unique[T comparable](slice []T) []T {
 	seen := make(map[T]struct{}, len(slice))

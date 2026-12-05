@@ -19,9 +19,8 @@ var (
 
 // Contains 检查 str 是否在 list 中。
 //
-// 语义单源在 stdlib slices.Contains（slicex.Contains 已 Deprecated 委托
-// stdlib，#536d；本函数相应直调 stdlib，保留仅为字符串场景的可读性——
-// 实现是一行转发，不是第二份副本，#242）。
+// 语义单源在 stdlib slices.Contains（#536d；本函数相应直调 stdlib，保留
+// 仅为字符串场景的可读性——实现是一行转发，不是第二份副本，#242）。
 func Contains(list []string, str string) bool {
 	return slices.Contains(list, str)
 }
