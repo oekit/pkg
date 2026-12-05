@@ -165,3 +165,78 @@ func TestRetryAfterOverCapObservableNotAdopted(t *testing.T) {
 		t.Fatalf("超钳制建议应回落本地曲线: %v", got)
 	}
 }
+
+// TestParseRetryAfterPresence 钉死导出入口的语义裁决：0 = 合法且
+// presence=true（立即重试），各 HTTP-date 形态过去时刻钳 0 但 ok=true，
+// 缺失/非法/负数/超长值 (0, false)。固定 now，date 形态逐项精确比对。
+func TestParseRetryAfterPresence(t *testing.T) {
+	now := time.Date(2026, 11, 8, 8, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name   string
+		value  string
+		want   time.Duration
+		wantOK bool
+	}{
+		// 缺失与非法值：ok=false，走计算退避。
+		{"missing empty", "", 0, false},
+		{"missing whitespace", "   ", 0, false},
+		{"garbage", "soon", 0, false},
+		{"malformed date", "Wed, 32 Oct 2026 07:28:00 GMT", 0, false},
+		{"date missing GMT", "Mon, 02 Jan 2006 15:04:05 UTC", 0, false},
+
+		// delay-seconds：0 是合法建议（立即重试），负值/溢出是坏值。
+		{"zero seconds", "0", 0, true},
+		{"plus zero", "+0", 0, true},
+		{"one second", "1", 1 * time.Second, true},
+		{"plain seconds", "120", 120 * time.Second, true},
+		{"explicit plus sign", "+45", 45 * time.Second, true},
+		{"leading zeros", "007", 7 * time.Second, true},
+		{"padded seconds", "  30  ", 30 * time.Second, true},
+		{"negative seconds", "-10", 0, false},
+		{"fractional seconds", "1.5", 0, false},
+		{"unit suffix", "120s", 0, false},
+		{"max representable seconds", "9223372036", 9223372036 * time.Second, true},
+		{"first overflowing second", "9223372037", 0, false},
+		{"wrap to small positive", "18446744074", 0, false},
+		{"atol overflow", "99999999999999999999999", 0, false},
+
+		// HTTP-date：三种格式都要接受；未来取差值，过去/现在钳 0 但 ok=true。
+		{"IMF future", now.Add(2 * time.Minute).Format(http.TimeFormat), 2 * time.Minute, true},
+		{"IMF past", now.Add(-time.Hour).Format(http.TimeFormat), 0, true},
+		{"IMF now", now.Format(http.TimeFormat), 0, true},
+		{"RFC 850 future", now.Add(30 * time.Second).Format(time.RFC850), 30 * time.Second, true},
+		{"RFC 850 past", now.Add(-30 * time.Second).Format(time.RFC850), 0, true},
+		{"asctime future", now.Add(90 * time.Second).Format(time.ANSIC), 90 * time.Second, true},
+		{"asctime past", now.Add(-90 * time.Second).Format(time.ANSIC), 0, true},
+		{"padded date", "  " + now.Add(time.Minute).Format(http.TimeFormat) + "  ", time.Minute, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseRetryAfter(tt.value, now)
+			if ok != tt.wantOK {
+				t.Fatalf("ParseRetryAfter(%q) ok = %v, want %v", tt.value, ok, tt.wantOK)
+			}
+			if got != tt.want {
+				t.Fatalf("ParseRetryAfter(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseRetryAfterLegacyWrapper 旧入口（时长-only）继续兼容：0/负值/缺失
+// 都映射为 0，未来 date 为正；present 语义只在 ParseRetryAfter 暴露。
+func TestParseRetryAfterLegacyWrapper(t *testing.T) {
+	now := time.Now()
+	if got := parseRetryAfter("0"); got != 0 {
+		t.Fatalf(`parseRetryAfter("0") = %v, want 0`, got)
+	}
+	if got := parseRetryAfter("-1"); got != 0 {
+		t.Fatalf(`parseRetryAfter("-1") = %v, want 0`, got)
+	}
+	future := now.Add(time.Minute).Format(http.TimeFormat)
+	if got := parseRetryAfter(future); got <= 0 {
+		t.Fatalf("parseRetryAfter(future) = %v, want > 0", got)
+	}
+}
