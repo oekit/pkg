@@ -178,7 +178,11 @@ packages:
     since: v0.61.5
     reason: 缓冲 I/O 原语。v0.61.0 首版清单记「无下游消费方」有误——实测消费方 1 个仓（1 处 import；yi-nology/go-git-platform 的 adapter/internal/backendutil/logtail.go），已在宿主里跑通，转 Stable。
 
-  # ── Experimental（14 个）：理由必填，升级风险自负 ──
+  # ── Experimental（15 个）：理由必填，升级风险自负 ──
+  - pkg: errors/panictest
+    level: Experimental
+    since: v0.71.0
+    reason: PanicError 三载体（pkg/errors、core/chain、concurrency/async）的共享契约测试套件——error 接口/文案含 panic 值、errors.As 可判定、panic 值身份、非空栈、nil/typed-nil 安全与 error 身份透传。先例 singleflighttest / cachetest；测试件接口面随载体收编演进而长，按「测试件不必背兼容承诺」先标 Experimental。
   - pkg: subhub
     level: Experimental
     since: v0.57.0
@@ -244,10 +248,6 @@ packages:
 # ⇒ 门禁判红；可以提前删（提前删合法），到期未删即违约。删除动作本身仍须走
 # BREAKING + CHANGELOG（口径见 docs/api-compat.md「移除纪律」）。
 # 不设 level：// Deprecated: 标记本身就是退役信号，两处设 = 两个事实源。
+# 当前无退役符号：slicex.Chunk（remove: v0.71.0）已于 v0.71.0 删除并同步
+# 删登记；段结构与上述期限机制保留，后续退役按同口径登记。
 symbols:
-  - pkg: slicex
-    symbol: Chunk
-    since: v0.53.0
-    remove: v0.71.0
-    reason: 已委托 stdlib slices.Chunk + slices.Collect（#536d）——stdlib 返回迭代器（Go 1.23），本符号返回切片且 n<1 返回 nil（stdlib 是 panic），委托前拦截保持兼容面；移除前需确认调用方已迁移迭代器形态。形体差异不是机械替换 ⇒ 删除期限比同批符号（Contains/Index/ValueOnlyFrom，v0.70.0 删除）晚一版（v0.71.0），给调用方留迭代器迁移窗口。
-    replacement: stdlib:slices.Chunk
