@@ -123,8 +123,10 @@ Experimental / Deprecated 生效；Stable 的兑现方式是**先降级**，降�
   发生在 minor 版本边界 + CHANGELOG BREAKING 标注。
 - `remove` 必须是 `vX.Y.Z` 形态，且不得早于 `since`（期限早于退役起点是自相
   矛盾的登记）。
-- 迁移成本尚未清零（如 Chunk 的迭代器形态差异需调用方先迁移）时，用
-  `remove` 给出**更晚的期限**并在 `reason` 写明为什么，而不是留空。
+- 迁移成本尚未清零（如 v0.70.0 的 `slicex.Chunk` 因迭代器形态差异需调用方
+  先迁移）时，用 `remove` 给出**更晚的期限**并在 `reason` 写明为什么，而
+  不是留空。`slicex.Chunk` 已于 v0.71.0 移除——改用
+  `slices.Chunk`/`slices.Collect`。
 
 ## 晋升流程（Experimental → Stable）
 

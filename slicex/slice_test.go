@@ -70,19 +70,6 @@ func TestToMap(t *testing.T) {
 	}
 }
 
-func TestChunk(t *testing.T) {
-	chunks := Chunk([]int{1, 2, 3, 4, 5}, 2)
-	if len(chunks) != 3 {
-		t.Errorf("expected 3 chunks, got %d", len(chunks))
-	}
-	if !reflect.DeepEqual(chunks[0], []int{1, 2}) {
-		t.Errorf("expected [1 2], got %v", chunks[0])
-	}
-	if !reflect.DeepEqual(chunks[2], []int{5}) {
-		t.Errorf("expected [5], got %v", chunks[2])
-	}
-}
-
 func TestReverse(t *testing.T) {
 	got := Reverse([]int{1, 2, 3})
 	expected := []int{3, 2, 1}

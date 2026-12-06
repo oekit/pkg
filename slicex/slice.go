@@ -2,7 +2,6 @@ package slicex
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/oekit/pkg/errors"
@@ -93,27 +92,6 @@ func ToMapStrict[T any, K comparable](slice []T, keyFn func(T) K) (map[K]T, erro
 		result[k] = v
 	}
 	return result, nil
-}
-
-// Chunk 将切片分成指定大小的块。
-//
-// ⚠️ **分片与入参共享底层数组**：返回的每个分片都是 slice 的一段视图，
-// 改写分片元素会改写原切片（与 stdlib slices.Chunk 同语义）。同包的
-// Reverse 明确「返回新切片，不修改原始切片」——本函数的口径与之不同，
-// 调用方需要可改写的结果时自行拷贝。
-//
-// size <= 0 返回 nil（兼容面保留旧口径；stdlib slices.Chunk 对 n < 1 是
-// panic，委托前先行拦截）。
-//
-// Deprecated: 已委托 stdlib slices.Chunk + slices.Collect（#536d），分片
-// 语义与别名语义完全一致。新代码请直接使用 slices.Chunk（Go 1.23 起，
-// 返回 iter.Seq[[]T] 迭代器，range 即得各分片）；本符号保留仅为既有调用方
-// 兼容。
-func Chunk[T any](slice []T, size int) [][]T {
-	if size <= 0 {
-		return nil
-	}
-	return slices.Collect(slices.Chunk(slice, size))
 }
 
 // Reverse 反转切片（返回新切片，不修改原始切片）。
