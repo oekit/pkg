@@ -305,6 +305,95 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTL(ctx context.Context, key 
 	return sf.loadOnce(ctx, key, sfWithSourceTTL, nil, source, ttl)
 }
 
+// mergeFlightKeyPrefix 合并路径的 flight 键命名空间前缀（#692）——与
+// refreshFlightKeyPrefix 同款形状（前导 NUL 标出命名空间），与 load 路径的
+// 裸键（cacheKey 本身）、Refresh 路径的前缀键三者互不重叠。
+//
+// 命名空间隔离的理由：普通 GetOrLoad 的 flight 键就是 cacheKey 本身（裸键）。
+// 若合并路径也用裸键，同一个 cacheKey 的两条路径会落进同一个 flight——
+// 普通路径（构造期 Source）的结果会被合并路径（注入 Source）抢走，反之
+// 亦然：既是 #353 的串味，也把「不声明就不合并」的纪律从构造期路径泄漏到
+// 合并路径。前缀 + 复合键让两个 flight 键空间物理隔离。
+const mergeFlightKeyPrefix = "\x00merge:"
+
+// mergeFlightKey 构造合并路径的复合 flight 键：(cacheKey, mergeKey)。
+//
+// 分隔符用 NUL：cacheKey/mergeKey 是调用方给的任意字符串，NUL 在业务键里
+// 几乎不会出现；即便出现，最坏结果也只是两个不同的 (key, mergeKey) 组合并
+// 进同一个 flight（不会越界到 load 路径的裸键空间或 Refresh 路径的前缀
+// 键空间——两者都有各自的命名空间前缀）。
+func mergeFlightKey(cacheKey, mergeKey string) string {
+	return mergeFlightKeyPrefix + cacheKey + "\x00" + mergeKey
+}
+
+// GetOrLoadWithSourceTTLKeyed 按调用注入的 source 回源并按 ttl 回填，
+// mergeKey 非空时按 (cacheKey, mergeKey) 在包内合并并发回源（#692）。
+//
+// 存在的理由（#353 的续作）：#353 裁定「按调用注入的 source 不参与
+// singleflight」——source 函数不可比较，按 key 合并会让等待者共享先到者
+// 的回源结果（同 key 不同调用方注入不同回源时，可能拿到别的调用方凭据取回
+// 的值），该裁决**保持不变**。但 #353 同时留了一个出口：「同一调用方显式
+// 声明语义等价」的场景仍需要库内的合并入口（否则消费方只能自己在外层再套
+// 一层 singleflight.Flight，合并键与缓存键的对应关系散在消费方）。
+//
+// 本方法就是那个出口，代价与前提都是显式的：
+//   - **mergeKey 非空** ⇒ 该 cacheKey 上「声明同 mergeKey」的并发调用在包内
+//     合并：只回源一次，全部调用方拿到同一结果；
+//   - **mergeKey 为空** ⇒ 行为与 GetOrLoadWithSourceTTL 逐字节一致（不合并，
+//     各回源各的）——#353 的安全裁决一字未改：不声明就不合并；
+//   - **同 cacheKey + 不同 mergeKey 互不串味**：合并键是 (cacheKey,
+//     mergeKey)，不同 mergeKey 各回源一次（缓存条目本身仍按 cacheKey 共享
+//     ——缓存键的语义由调用方定，合并键只管 flight 侧）；
+//   - **合并的前提由调用方声明**：mergeKey 相同即调用方承诺「同 mergeKey 的
+//     回源语义等价」，leader 用首个调用方注入的那份 source 执行共享回源。
+//
+// 共享回源的生命周期（与 GetOrLoad 同口径，#566）：flight 闭包跑在
+// context.WithoutCancel(ctx) 上并套 sharedLoadTimeout（30s）上界——leader
+// 断开/超时不再把取消传染给同批 waiter，hung source 也不会永久占住 flight
+// 键。waiter 自身的 ctx 取消仍然即时返回（与 GetOrLoad 的 waiter 语义一致）。
+//
+// 命中语义与内层能力与 GetOrLoadWithSourceTTL 完全一致：前置检查走非删除式
+// 读路径（Peek，pkg#72；命中即返含 nil 值真值命中，#203），负缓存
+// （null marker）与动态 TTL 语义由内层 loadOnce 的注入分支承担（不绕开它）。
+//
+// 内层不支持按调用注入（未实现 cache.SourceInjector）时退回内层的构造期
+// 回源——能力缺失是内层的事实，与现有 GetOrLoadWithSourceTTL 同一退化口径。
+func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTLKeyed(
+	ctx context.Context, key, mergeKey string,
+	source SourceFuncWithTTL[T], ttl time.Duration,
+) (*T, error) {
+	// mergeKey 为空 ⇒ 与现有路径逐字节一致（不合并；#353 的裁决不变）。
+	if mergeKey == "" {
+		return sf.GetOrLoadWithSourceTTL(ctx, key, source, ttl)
+	}
+
+	// 1. 前置检查走非删除式读路径（同 GetOrLoad——pkg#72；命中即返含
+	//    nil 值真值命中，#203）
+	value, hit, err := sf.peek(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if hit {
+		return value, nil
+	}
+
+	// 2. 包内合并：flight 键 = 命名空间前缀 + (cacheKey, mergeKey)——与普通
+	//    GetOrLoad 的裸键 flight 空间隔离（两条路径互不污染）。
+	val, err := sf.flight.Do(ctx, mergeFlightKey(key, mergeKey), func(ctx context.Context) (*T, error) {
+		// #566：共享回源与 leader 生命周期解耦（取消/超时剥离），
+		// 再套有界超时——等待者不被先到者的断开连坐，故障源也不永久占键。
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedLoadTimeout)
+		defer cancel()
+		// leader 用首个调用方注入的那份 source（mergeKey 相同即调用方承诺
+		// 语义等价）；负缓存与动态 TTL 语义由内层注入分支承担。
+		return sf.loadOnce(loadCtx, key, sfWithSourceTTL, nil, source, ttl)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return val, nil
+}
+
 // Stats 返回内层缓存的观测计数快照（pkg#76）。
 //
 // 装饰器不得丢能力：内层实现 cache.StatsProvider 时原样委托；否则返回零值
