@@ -224,7 +224,10 @@ func (r *KeyRing) OpenWithAAD(ciphertext string, aad []byte) ([]byte, error) {
 	}
 	candidates := r.candidates(version)
 	if len(candidates) == 0 {
-		return nil, errors.Wrapf(ErrUnsupportedVersion, "secretx: 钥环内没有可解 %s 形态密文的钥", version)
+		// 版本前缀来自密文文本 ⇒ **攻击者可控** ⇒ 用 %q 转义后再进错误
+		// 文本（与 secretx.go 的 %q 口径一致）：裸 %s 会让攻击者把换行等
+		// 控制字符塞进错误串，日志/告警被伪造成多行。
+		return nil, errors.Wrapf(ErrUnsupportedVersion, "secretx: 钥环内没有可解 %q 形态密文的钥", version)
 	}
 	// firstErr 记录首个非密文类错误（内部故障）：形态匹配但钥解不开属于
 	// 正常情形（钥不匹配 / 密文损坏），统一表述为 ErrBadCiphertext；内部
@@ -281,21 +284,41 @@ func (r *KeyRing) candidates(version string) []*Box {
 // 都解不开 ⇒ false（那不是「待重封」而是「解不开」——两者的处置不同：
 // 前者重封，后者报错）。
 //
-// 口径说明：本方法按**不带 AAD** 解封（密文里没有 AAD 的影子，解封方必须
-// 提供 AAD 才可能解开）。带 AAD 封的密文在本方法下恒为 false——需要按
-// AAD 判定重封的调用方请自行用 OpenWithAAD 组合判定。
+// ⚠️ **本方法按不带 AAD 解封**（密文里没有 AAD 的影子，解封方必须提供
+// AAD 才可能解开）⇒ 带 AAD 封的密文在本方法下**恒为 false**——那是
+// 「判不了」，不是「不需重封」。按 AAD 判定重封的调用方必须用
+// NeedsRotationWithAAD。
+//
+// 成本提示：passphrase 形态下每次解封尝试都要做一次 PBKDF2 派生
+// （PassphraseKDFIterations 次迭代）⇒ 本方法的 KDF 成本随**候选钥数**
+// 线性放大（N 把 passphrase ⇒ N 次派生）。存量巡检类调用方应把它放在
+// 低频路径上，不要逐请求调用。
 func (r *KeyRing) NeedsRotation(ciphertext string) bool {
+	return r.NeedsRotationWithAAD(ciphertext, nil)
+}
+
+// NeedsRotationWithAAD 同 NeedsRotation，但按给定 AAD 判定（#691）。
+//
+// 存在的理由：NeedsRotation 按**不带 AAD** 解封 ⇒ 带 AAD 封的密文恒被判
+// 为「不需要重封」——存量密文永远不会被排进重封队列（**静默漏报**）。
+// 带 AAD 的密文必须由解封方提供原 AAD（行 id / 用途标签）才可能解开，
+// 所以「是否待重封」这个判断也必须带同一份 AAD 才有意义。
+//
+// AAD 必须与 SealWithAAD 时逐字节一致；AAD 不符时 primary 与历史钥都解
+// 不开 ⇒ 返回 false（那是「解不开」，不是「不需重封」——处置不同，见
+// NeedsRotation 的说明）。
+func (r *KeyRing) NeedsRotationWithAAD(ciphertext string, aad []byte) bool {
 	if r == nil || r.primary == nil {
 		return false
 	}
-	if _, err := r.primary.Open(ciphertext); err == nil {
+	if _, err := r.primary.OpenWithAAD(ciphertext, aad); err == nil {
 		return false
 	}
 	for _, b := range r.old {
 		if b == nil {
 			continue
 		}
-		if _, err := b.Open(ciphertext); err == nil {
+		if _, err := b.OpenWithAAD(ciphertext, aad); err == nil {
 			return true
 		}
 	}
