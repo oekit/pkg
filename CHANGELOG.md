@@ -2,6 +2,14 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.71.0] — 2026-12-06
+
+- **BREAKING**：删除 slicex.Chunk（→ slices.Chunk + slices.Collect，Go 1.23+）；api-lifecycle 退役符号清零（期限机制与结构保留）。
+
+新增 errors/panictest：PanicError 三载体（pkg/errors、core/chain、concurrency/async）共享契约套件（注入闭包，stdlib-only），conformance 防漂移。
+
+关联 PR：oekit/pkg#688（slicex.Chunk 期限履约 + panictest）。
+
 ## [v0.70.1] — 2026-12-06
 
 - ci: API 生命周期门禁的判据源改用本仓声明的不可变 SHA（data/matrix_tools_ref）——删掉远端已不存在的 feat/pkg-api-lifecycle-gate 回退项，判据源不再随 matrix-tools 的 main 漂移，取源失败可见（#398）
