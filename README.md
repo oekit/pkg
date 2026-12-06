@@ -8,7 +8,7 @@
 ## 安装
 
 ```bash
-go get github.com/oekit/pkg@v0.70.1
+go get github.com/oekit/pkg@v0.71.0
 ```
 
 ## 这个仓库做什么
@@ -28,7 +28,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 
 | 包 | 做什么 |
 |---|---|
-| `errors` | 错误链 `Wrap`/`Cause`（nil-safe）、`BizError`（业务码/HTTP 码双轨）、`Chain`/`In` 组合工具、sentinel 错误。整个矩阵的错误处理基座 |
+| `errors` | 错误链 `Wrap`/`Cause`（nil-safe）、`BizError`（业务码/HTTP 码双轨）、`Chain`/`In` 组合工具、sentinel 错误。整个矩阵的错误处理基座；子包 `errors/panictest`（v0.71.0 起）是 PanicError 三载体（pkg/core/concurrency）共享的契约测试套件（`Run` + 注入闭包，stdlib-only） |
 | `bloomx` | 本地布隆过滤器：FNV-1a 双哈希、RWMutex 并发安全，缓存穿透防护/去重预检（非法入参归一默认值） |
 | `contextx` | 上下文判据与兜底：`IsCancellation`/`IsCanceled`/`IsTimeout` 分类（只取消 vs 只超时）、`OrBackground` nil 兜底；把请求值交给后台任务且不继承取消/超时用 stdlib `context.WithoutCancel`（原 `ValueOnlyFrom` 已于 v0.70.0 移除） |
 | `stringx` | ID 生成、关键词包含匹配、缩进、英文复数化、`{key}` 模板替换；trie 多模式替换器 `Replacer`（字面量、最长匹配）、`NewMask` 词表遮罩；`Masker` 正则脱敏（v0.16.0 起）——按**形态**分类打码（形态标签进掩码供审计读），保留首尾各 ≤4 字符作定位线索且**不可复原**（保留位封顶、不随长度变化），规则表由调用方完全提供、库不内置任何业务词表；CSV 拆分 `SplitCSVNonEmpty`（拆 + trim + 丢空项，空串返回 **nil** 而非空切片——`SplitByComma` 只是 `strings.Split`，`SplitWith` 按空白切会拆坏含空格的值）；JSON 字段级脱敏 `MaskJSONFields`（顶层对象字段值替换为固定文案：字段缺省时补上、解析失败透传 json 包**原始错误**不包装、输出经 map 字典序重序列化——既有消费方把错误文本透传到响应，包装即改文案） |
