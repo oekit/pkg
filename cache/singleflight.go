@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/oekit/pkg/errors"
@@ -225,7 +226,7 @@ func (sf *SingleFlightCache[T]) GetOrLoad(ctx context.Context, key string) (*T, 
 	// 2. singleflight 去重，调用 inner 的 GetOrLoad
 	//    （pkg#90：内层支持「加载不计未命中」时走该路径——前置检查已计过同一次
 	//    未命中，加载路径再计一次会把一次未命中计成两次，命中率指标失真）
-	val, err := sf.flight.Do(ctx, key, func(ctx context.Context) (*T, error) {
+	val, err := sf.flight.Do(ctx, loadFlightKeyPrefix+key, func(ctx context.Context) (*T, error) {
 		// #566：共享回源与 leader 生命周期解耦（取值保留、取消/超时剥离），
 		// 再套有界超时——等待者不被先到者的断开连坐，故障源也不永久占键。
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedLoadTimeout)
@@ -305,25 +306,44 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTL(ctx context.Context, key 
 	return sf.loadOnce(ctx, key, sfWithSourceTTL, nil, source, ttl)
 }
 
-// mergeFlightKeyPrefix 合并路径的 flight 键命名空间前缀（#692）——与
-// refreshFlightKeyPrefix 同款形状（前导 NUL 标出命名空间），与 load 路径的
-// 裸键（cacheKey 本身）、Refresh 路径的前缀键三者互不重叠。
+// loadFlightKeyPrefix 普通加载路径的 flight 键命名空间前缀（#692）。
 //
-// 命名空间隔离的理由：普通 GetOrLoad 的 flight 键就是 cacheKey 本身（裸键）。
-// 若合并路径也用裸键，同一个 cacheKey 的两条路径会落进同一个 flight——
-// 普通路径（构造期 Source）的结果会被合并路径（注入 Source）抢走，反之
-// 亦然：既是 #353 的串味，也把「不声明就不合并」的纪律从构造期路径泄漏到
-// 合并路径。前缀 + 复合键让两个 flight 键空间物理隔离。
+// 三条 flight 路径各有独立命名空间（前导 NUL 标出命名空间），三者互不重叠：
+//
+//	loadFlightKeyPrefix    普通 GetOrLoad（构造期 Source）
+//	mergeFlightKeyPrefix   合并路径（按调用注入 Source + 显式合并键）
+//	refreshFlightKeyPrefix Refresh（删除重建）
+//
+// 为什么普通路径也要前缀（此前是**裸键**）：业务键是调用方给的任意字符串，
+// 裸键当 flight 键时，只要 cacheKey 恰好以 "\x00merge:" / "\x00refresh:"
+// 开头就会撞进另两条路径的键空间 ⇒ 拿到别条路径的值（跨 key 交付错值，
+// 且缓存条目归属被污染）。前缀让「路径」成为键的**结构性**一部分，而不是
+// 靠「业务键不会长得像内部前缀」这种约定兜着。
+const loadFlightKeyPrefix = "\x00load:"
+
+// mergeFlightKeyPrefix 合并路径的 flight 键命名空间前缀（#692）——与
+// loadFlightKeyPrefix / refreshFlightKeyPrefix 同款形状（前导 NUL 标出
+// 命名空间），三个键空间互不重叠。
+//
+// 命名空间隔离的理由：若合并路径与普通路径共用键空间，同一个 cacheKey 的
+// 两条路径会落进同一个 flight——普通路径（构造期 Source）的结果会被合并
+// 路径（注入 Source）抢走，反之亦然：既是 #353 的串味，也把「不声明就不
+// 合并」的纪律从构造期路径泄漏到合并路径。
 const mergeFlightKeyPrefix = "\x00merge:"
 
 // mergeFlightKey 构造合并路径的复合 flight 键：(cacheKey, mergeKey)。
 //
-// 分隔符用 NUL：cacheKey/mergeKey 是调用方给的任意字符串，NUL 在业务键里
-// 几乎不会出现；即便出现，最坏结果也只是两个不同的 (key, mergeKey) 组合并
-// 进同一个 flight（不会越界到 load 路径的裸键空间或 Refresh 路径的前缀
-// 键空间——两者都有各自的命名空间前缀）。
+// 编码必须**无歧义**：flight 键相同 ⇒ 两次不同语义的回源被合并成一次 ⇒
+// 等待者拿到别人的结果。裸拼（前缀+cacheKey+分隔符+mergeKey）在分隔符
+// 出现在业务键里时**不可逆**——(cacheKey="a\x00b", mergeKey="c") 与
+// (cacheKey="a", mergeKey="b\x00c") 拼出同一个键 ⇒ 为 "a\x00b" 回源的值
+// 被交付给 cacheKey="a" 的调用方（跨 key 交付错值，条目归属一并被污染）。
+//
+// ⇒ 用**长度前缀**编码：前缀 + len(cacheKey) + ":" + cacheKey + mergeKey。
+// 长度是**字节数** ⇒ 解码无歧义（cacheKey 内含 ':' 或任意分隔符都不影响
+// 切分——切分点由长度决定，不由字符决定）。
 func mergeFlightKey(cacheKey, mergeKey string) string {
-	return mergeFlightKeyPrefix + cacheKey + "\x00" + mergeKey
+	return mergeFlightKeyPrefix + strconv.Itoa(len(cacheKey)) + ":" + cacheKey + mergeKey
 }
 
 // GetOrLoadWithSourceTTLKeyed 按调用注入的 source 回源并按 ttl 回填，
@@ -341,9 +361,11 @@ func mergeFlightKey(cacheKey, mergeKey string) string {
 //     合并：只回源一次，全部调用方拿到同一结果；
 //   - **mergeKey 为空** ⇒ 行为与 GetOrLoadWithSourceTTL 逐字节一致（不合并，
 //     各回源各的）——#353 的安全裁决一字未改：不声明就不合并；
-//   - **同 cacheKey + 不同 mergeKey 互不串味**：合并键是 (cacheKey,
-//     mergeKey)，不同 mergeKey 各回源一次（缓存条目本身仍按 cacheKey 共享
-//     ——缓存键的语义由调用方定，合并键只管 flight 侧）；
+//   - **同 cacheKey + 不同 mergeKey 在 flight 侧互不串味**：合并键是
+//     (cacheKey, mergeKey)，不同 mergeKey 各回源一次（**仅 flight 侧**——
+//     缓存条目本身仍按 cacheKey 共享：缓存键的语义由调用方定，合并键只管
+//     flight 侧；后到者会命中前者写入的条目、自己回源 0 次，这是既有
+//     缓存语义，不是合并语义）；
 //   - **合并的前提由调用方声明**：mergeKey 相同即调用方承诺「同 mergeKey 的
 //     回源语义等价」，leader 用首个调用方注入的那份 source 执行共享回源。
 //
@@ -377,8 +399,9 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTLKeyed(
 		return value, nil
 	}
 
-	// 2. 包内合并：flight 键 = 命名空间前缀 + (cacheKey, mergeKey)——与普通
-	//    GetOrLoad 的裸键 flight 空间隔离（两条路径互不污染）。
+	// 2. 包内合并：flight 键 = 命名空间前缀 + 长度前缀编码的 (cacheKey,
+	//    mergeKey)——与普通 GetOrLoad / Refresh 的 flight 键空间物理隔离
+	//    （三条路径互不污染）。
 	val, err := sf.flight.Do(ctx, mergeFlightKey(key, mergeKey), func(ctx context.Context) (*T, error) {
 		// #566：共享回源与 leader 生命周期解耦（取消/超时剥离），
 		// 再套有界超时——等待者不被先到者的断开连坐，故障源也不永久占键。
@@ -457,6 +480,9 @@ func (sf *SingleFlightCache[T]) MGetEx(ctx context.Context, keys ...string) (map
 // refreshFlightKeyPrefix Refresh 路径的 flight 键命名空间前缀（pkg#353）：
 // 与 load 路径分键——「强刷」是删除重建，与进行中的普通加载合并会把强刷
 // 退化成「加入当前加载」，等待者可能拿回刷新请求之前的旧加载结果。
+//
+// 与 loadFlightKeyPrefix / mergeFlightKeyPrefix 是三个互不重叠的命名空间
+// （前缀不同 ⇒ 键必不同 ⇒ 任何业务键内容都撞不进别条路径）。
 const refreshFlightKeyPrefix = "\x00refresh:"
 
 // Refresh 刷新缓存（带 singleflight 保护）。
