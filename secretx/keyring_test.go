@@ -169,10 +169,10 @@ func TestKeyRingAADBinding(t *testing.T) {
 	if err != nil || string(got) != "secret" {
 		t.Fatalf("同 AAD 解封应成功：got %q err %v", got, err)
 	}
-	if _, err := ring.OpenWithAAD(sealed, []byte("credential:row-43")); !errors.Is(err, ErrBadCiphertext) {
+	if _, err = ring.OpenWithAAD(sealed, []byte("credential:row-43")); !errors.Is(err, ErrBadCiphertext) {
 		t.Fatalf("AAD 不一致应 ErrBadCiphertext，got %v", err)
 	}
-	if _, err := ring.Open(sealed); !errors.Is(err, ErrBadCiphertext) {
+	if _, err = ring.Open(sealed); !errors.Is(err, ErrBadCiphertext) {
 		t.Fatalf("缺 AAD 解封应 ErrBadCiphertext，got %v", err)
 	}
 	// 历史钥封的密文同样受 AAD 约束
