@@ -2,6 +2,13 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.72.0] — 2026-12-07
+
+- feat(secretx): 新增主密钥轮换钥环 KeyRing——多把历史钥按形态解封、Seal 恒用当前主钥、形态先筛钥（pkg#691）
+- feat(cache): 新增 GetOrLoadWithSourceTTLKeyed——按 (cacheKey, mergeKey) 隔离的共享回源，回源合并不再跨 key 串味（pkg#692）
+
+关联问题单：pkg#691、pkg#692。
+
 ## [v0.71.0] — 2026-12-06
 
 - **BREAKING**：删除 slicex.Chunk（→ slices.Chunk + slices.Collect，Go 1.23+）；api-lifecycle 退役符号清零（期限机制与结构保留）。
