@@ -178,7 +178,11 @@ packages:
     since: v0.61.5
     reason: 缓冲 I/O 原语。v0.61.0 首版清单记「无下游消费方」有误——实测消费方 1 个仓（1 处 import；yi-nology/go-git-platform 的 adapter/internal/backendutil/logtail.go），已在宿主里跑通，转 Stable。
 
-  # ── Experimental（14 个）：理由必填，升级风险自负 ──
+  # ── Experimental（15 个）：理由必填，升级风险自负 ──
+  - pkg: errors/panictest
+    level: Experimental
+    since: v0.71.0
+    reason: PanicError 三载体（pkg/errors、core/chain、concurrency/async）的共享契约测试套件——error 接口/文案含 panic 值、errors.As 可判定、panic 值身份、非空栈、nil/typed-nil 安全与 error 身份透传。先例 singleflighttest / cachetest；测试件接口面随载体收编演进而长，按「测试件不必背兼容承诺」先标 Experimental。
   - pkg: subhub
     level: Experimental
     since: v0.57.0
