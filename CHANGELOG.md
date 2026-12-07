@@ -2,6 +2,12 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.73.0] — 2026-12-07
+
+- feat(httpjson): RawResponse 透出响应头——DoRaw 不再逼消费方退回手写 net/http 请求层（#697）
+
+关联问题单：pkg#697。
+
 ## [v0.72.0] — 2026-12-07
 
 - feat(secretx): 新增主密钥轮换钥环 KeyRing——多把历史钥按形态解封、Seal 恒用当前主钥、形态先筛钥（pkg#691）
