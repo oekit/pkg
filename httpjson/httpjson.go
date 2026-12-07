@@ -225,6 +225,10 @@ func decodeOK(raw []byte, out any) error {
 //
 // 传输层错误（连不上/超时）返回 err，status/body 无意义；HTTP 层错误（任何状态码）
 // 一律返回 nil err，由调用方按状态码自行判定。
+//
+// 响应头一并透出（RawResponse.Header，#697）：凡是「非 2xx 不报错、但要按
+// 响应头决策」的调用方（429/503 退避、限流元数据、请求 ID 排障）都只需这一个
+// 出口，不必为了读一个头就退回手写 net/http 请求层。
 func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (RawResponse, error) {
 	if limit <= 0 {
 		limit = maxBody
@@ -250,6 +254,10 @@ func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// 响应头在 body 关闭后仍有效，但 Clone() 防调用方持有后与池化响应对象
+	// 产生歧义（#697）⇒ 读体之前先取一份快照。
+	hdr := resp.Header.Clone()
+
 	// 读 limit+1 字节：多读的那一个字节用来判断报文是否被截断。
 	readLimit := limit
 	if limit < math.MaxInt64 {
@@ -258,7 +266,7 @@ func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
 		drainBody(resp.Body)
-		return RawResponse{StatusCode: resp.StatusCode}, pkgerrors.Wrapf(err, "读取响应失败")
+		return RawResponse{StatusCode: resp.StatusCode, Header: hdr}, pkgerrors.Wrapf(err, "读取响应失败")
 	}
 	truncated := int64(len(raw)) > limit
 	if truncated {
@@ -266,13 +274,26 @@ func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (
 	}
 	// 排空剩余响应体，连接才能被复用（见 drainBody）。
 	drainBody(resp.Body)
-	return RawResponse{StatusCode: resp.StatusCode, Body: raw, Truncated: truncated}, nil
+	return RawResponse{StatusCode: resp.StatusCode, Header: hdr, Body: raw, Truncated: truncated}, nil
 }
 
 // RawResponse 是 DoRaw 的原始响应结果。
 type RawResponse struct {
 	// StatusCode 是 HTTP 状态码（不判 2xx，由调用方按自己的语义映射）。
 	StatusCode int
+	// Header 是响应头快照（resp.Header.Clone()）。
+	//
+	// 传输层错误（连不上/超时）时为 nil——那种情形压根没有收到响应，
+	// 没有响应头可言。收到过响应时非 nil。
+	//
+	// 用途：把「非 2xx 不报错、但要按响应头决策」的出口交给调用方——
+	// 如 429/503 的 Retry-After 退避建议、限流元数据
+	// （X-RateLimit-Remaining/Reset）、链路请求 ID、第三方 API 的
+	// X-Request-Id 排障。
+	//
+	// ⚠ **可能含敏感信息**（认证回显、内部 trace id 等）⇒ 调用方自行决定
+	// 落日志的范围，别整包塞进日志。
+	Header http.Header
 	// Body 是响应体原始字节（最多 limit 字节）。
 	Body []byte
 	// Truncated 报告 Body 是否因超过 limit 而被截断。

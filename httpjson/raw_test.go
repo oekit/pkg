@@ -44,6 +44,57 @@ func TestDoRawReturnsStatusAndBody(t *testing.T) {
 	}
 }
 
+// TestDoRawExposesResponseHeader DoRaw 透出响应头（#697）。
+//
+// 缺陷成因：DoRaw 的返回结构只有状态码/响应体/截断标记，响应头**没有任何出口**
+// ⇒ 消费方为了读一个 Retry-After（429/503 退避）或限流元数据，只能放弃 DoRaw
+// 退回手写 net/http 请求层，顺带丢掉本包的限容读体、截断可观测与连接复用排空。
+func TestDoRawExposesResponseHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "90")
+		w.Header().Set("X-Test-Header", "test-value")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	defer srv.Close()
+
+	res, err := DoRaw(context.Background(), srv.Client(), Request{URL: srv.URL}, 0)
+	if err != nil {
+		t.Fatalf("DoRaw: %v", err)
+	}
+	if got := res.Header.Get("Retry-After"); got != "90" {
+		t.Fatalf("Retry-After = %q，期望 \"90\"", got)
+	}
+	if got := res.Header.Get("X-Test-Header"); got != "test-value" {
+		t.Fatalf("X-Test-Header = %q，期望 \"test-value\"", got)
+	}
+	// 新增字段不得改变既有字段的语义
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("StatusCode = %d，期望 %d", res.StatusCode, http.StatusTooManyRequests)
+	}
+	if string(res.Body) != `{"error":"rate limited"}` {
+		t.Fatalf("Body = %q", res.Body)
+	}
+	if res.Truncated {
+		t.Fatal("完整报文不应标记 Truncated")
+	}
+}
+
+// TestDoRawHeaderNilOnTransportError 传输层错误没有响应头可言 ⇒ Header 为 nil。
+func TestDoRawHeaderNilOnTransportError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close() // 关掉 ⇒ 连接必失败（传输层错误）
+
+	res, err := DoRaw(context.Background(), http.DefaultClient, Request{URL: url}, 0)
+	if err == nil {
+		t.Fatalf("连不上时应返回 err，实际 (%+v, nil)", res)
+	}
+	if res.Header != nil {
+		t.Fatalf("传输层错误时 Header 应为 nil，实际 %v", res.Header)
+	}
+}
+
 // TestDoRawRespectsLimit 读体上限生效（防异常服务端刷屏放大内存）。
 func TestDoRawRespectsLimit(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
