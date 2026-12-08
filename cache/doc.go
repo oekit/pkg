@@ -12,9 +12,9 @@
 //   - SingleFlightCache[T]：装饰器，并发回源合并防击穿（内部 singleflight
 //     fork 于 concurrency/singleflight，见 internal/singleflight）；合并回源
 //     跑在 context.WithoutCancel + 30s 上界（sharedLoadTimeout）上——leader
-//     断开不把取消传染给同批等待者，hung source 也不永久占住 flight 键
-//     （#566；30s 位于探测类 ≤10s 与治理类 ≤60s 之间的取值理由见
-//     singleflight.go 常量注释）
+//     断开不把取消传染给同批等待者；该上界只对随 ctx 取消返回的 source 生效，
+//     无视 ctx 的 source 会占住 flight 键直至其自然返回，期间同键调用方以
+//     waiter 身份阻塞（#702；#566 的 30s 取值理由见 singleflight.go 常量注释）
 //   - Checker：进程内检查缓存原语（TTL 缓存 + 刷新合并 + 失败短 TTL）
 //   - 缓存键构造：Key / HashKey / UserKey / TenantKey
 //   - cachetest 子包：CacheAside 实现的契约测试套件

@@ -103,8 +103,9 @@ func keyedEntrySource[T any](cacheKey string, source SourceFuncWithTTL[T]) Sourc
 //
 // 共享回源的生命周期（与 GetOrLoadWithSourceTTLKeyed 同口径，#566/#701）：
 // flight 闭包跑在 context.WithoutCancel(ctx) 上并套 sharedLoadTimeout（30s）
-// 上界——**该上界只对随 ctx 取消返回的 source 生效**：无视 ctx 的 source 会
-// 占住 flight 键直到自然返回，同键的后续调用作为 waiter 阻塞等待。
+// 上界——**该上界只对随 ctx 取消返回的 source 生效**（#702）：无视 ctx 的
+// source 会占住 flight 键直至其自然返回，期间同 (cacheKey, mergeKey) 的新
+// 调用方命中仍在册的调用、成为 waiter 阻塞等待。
 //
 // 本方法与 GetOrLoadWithSourceTTLKeyed 使用**不同的 flight 键命名空间**
 // ⇒ 同一 (cacheKey, mergeKey) 走两条路径时互不合并（两条路径的回填键不同，
