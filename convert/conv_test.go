@@ -2,6 +2,7 @@ package convert
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 )
 
@@ -104,6 +105,12 @@ func TestAnyToInt(t *testing.T) {
 	}
 	if AnyToInt("abc") != 0 {
 		t.Error("expected 0 for invalid string")
+	}
+	if AnyToInt(int64(math.MaxInt)) != math.MaxInt {
+		t.Errorf("expected MaxInt (%d)", math.MaxInt)
+	}
+	if AnyToInt(int64(math.MinInt)) != math.MinInt {
+		t.Errorf("expected MinInt (%d)", math.MinInt)
 	}
 }
 
