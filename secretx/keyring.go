@@ -201,6 +201,15 @@ func (r *KeyRing) SealWithAAD(plaintext, aad []byte) (string, error) {
 }
 
 // Open 解封 Seal 的产物：先试 primary，再按 old 顺序试；任一解出即返回。
+//
+// ⚠️ 解封成本口径同 OpenWithAAD（#703）：v2（passphrase 形态）候选**逐个全额
+// KDF**（每个候选一次 PBKDF2-HMAC-SHA256 × PassphraseKDFIterations＝600,000
+// 次迭代，单核百毫秒级），成本 ∝ 钥环里 passphrase 形态的候选数（主钥 + N 把
+// passphrase 历史钥 ⇒ 最坏 (N+1) 次 KDF）；v1（原始主密钥形态）候选**不做
+// KDF**（派生发生在构造期）⇒ 原始钥形态的钥环没有这条放大。派生的主密钥
+// **不缓存**（防派生钥材料扩大驻留——该取舍维持不变）⇒ 每次解封都重新付全额
+// KDF。配置指引：passphrase 形态的历史钥建议 ≤ 2-3 把；迁移期能换回**原始钥
+// 形态**的历史钥就换回（原始钥候选跳过 KDF）。完整成本口径见 OpenWithAAD。
 func (r *KeyRing) Open(ciphertext string) ([]byte, error) {
 	return r.OpenWithAAD(ciphertext, nil)
 }
@@ -214,6 +223,29 @@ func (r *KeyRing) Open(ciphertext string) ([]byte, error) {
 //   - **形态匹配后再试钥**：primary 优先，其后按 old 顺序；任一解出即返回；
 //   - **全部解不出** ⇒ 统一 ErrBadCiphertext：不区分「钥不匹配」与「密文
 //     损坏」，更不暴露「哪把历史钥命中了」。
+//
+// ⚠️ 解封成本口径（#703）——本方法是**逐请求热路径**，成本随钥环里 passphrase
+// 形态的候选数线性放大：
+//   - **v2（passphrase 形态）候选逐个全额 KDF**：每个候选一次
+//     PBKDF2-HMAC-SHA256 × PassphraseKDFIterations（600,000 次迭代，单核百
+//     毫秒级）。派生的主密钥**不缓存**（防派生钥材料扩大驻留——该取舍维持原
+//     裁决），因此每次解封都重新付全额 KDF；
+//   - **成本 ∝ 形态匹配的候选数**：主钥 + N 把 passphrase 历史钥 ⇒ 最坏
+//     (N+1) 次 KDF（MaxOldKeys=8 ⇒ 上限 9 次 × 600k 迭代）；
+//   - **v1（原始主密钥形态）候选不做 KDF**（派生发生在构造期）⇒ 原始钥形态
+//     的钥环没有这条放大；
+//   - **放大系数攻击者可控**：版本前缀与 salt 都来自密文文本 ⇒ 对 passphrase
+//     钥环的服务，任意 "v2:" + 垃圾负载的请求都会强制走满 (N+1) 次 KDF。
+//     逐请求调用本方法的场景必须确认钥环规模可控。
+//
+// 配置指引（#703）：
+//   - passphrase 形态的历史钥建议 **≤ 2-3 把**（每把 = 每次解封多一轮 600k
+//     迭代）：口令轮换越密、留存越久，解封路径越贵；
+//   - 迁移期能换回**原始钥形态**的历史钥就换回（原始钥候选跳过 KDF）——跨
+//     形态钥环由 NewKeyRingWithBoxes 组合（primary 决定封装形态，old 可为任意
+//     形态）；
+//   - 存量巡检类调用（NeedsRotation / NeedsRotationWithAAD）同样按候选数付
+//     KDF ⇒ 放在低频路径上，不要逐请求调用。
 func (r *KeyRing) OpenWithAAD(ciphertext string, aad []byte) ([]byte, error) {
 	if r == nil || r.primary == nil {
 		return nil, stderrors.New("secretx: KeyRing 未初始化（须由 NewKeyRing 等创建）")
@@ -307,6 +339,10 @@ func (r *KeyRing) NeedsRotation(ciphertext string) bool {
 // AAD 必须与 SealWithAAD 时逐字节一致；AAD 不符时 primary 与历史钥都解
 // 不开 ⇒ 返回 false（那是「解不开」，不是「不需重封」——处置不同，见
 // NeedsRotation 的说明）。
+//
+// 成本提示同 NeedsRotation（#703）：passphrase 形态候选逐个全额 KDF，成本
+// ∝ passphrase 形态的候选数 ⇒ 本方法同样应放在低频路径（完整口径见
+// OpenWithAAD）。
 func (r *KeyRing) NeedsRotationWithAAD(ciphertext string, aad []byte) bool {
 	if r == nil || r.primary == nil {
 		return false
