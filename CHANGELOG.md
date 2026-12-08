@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.75.0] — 2026-12-09
+
+- feat(procx): WaitOrKill 限时收尸原语——非阻塞探活 + 超时收刀 + 真死因取回（#717）
+
 ## [v0.74.1] — 2026-12-08
 
 - fix(convert): AnyToInt 补 math.MinInt/MaxInt 边界检查对齐 AnyToInt32（oekit/oekit#388 CodeQL Alert #1）
