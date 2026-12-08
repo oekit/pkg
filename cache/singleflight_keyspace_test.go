@@ -200,11 +200,12 @@ func TestSingleFlightCache_PlainPathKeyCannotCollideWithMergePath(t *testing.T) 
 	releaseAll()
 }
 
-// TestSingleFlightCache_FlightKeySpacesAreDisjoint 三条路径的 flight 键前缀
-// 互不相同且互不为前缀 ⇒ 任何业务键内容都撞不进别条路径（结构性隔离，
-// 不靠「业务键不会长得像内部前缀」的约定兜着）。
+// TestSingleFlightCache_FlightKeySpacesAreDisjoint 四条路径（普通 load /
+// merge / 复合条目 merge（#701）/ refresh）的 flight 键前缀互不相同且互不为
+// 前缀 ⇒ 任何业务键内容都撞不进别条路径（结构性隔离，不靠「业务键不会长得
+// 像内部前缀」的约定兜着）。
 func TestSingleFlightCache_FlightKeySpacesAreDisjoint(t *testing.T) {
-	prefixes := []string{loadFlightKeyPrefix, mergeFlightKeyPrefix, refreshFlightKeyPrefix}
+	prefixes := []string{loadFlightKeyPrefix, mergeFlightKeyPrefix, keyedEntryFlightKeyPrefix, refreshFlightKeyPrefix}
 	for i, a := range prefixes {
 		if !strings.HasPrefix(a, "\x00") {
 			t.Fatalf("命名空间前缀 %q 须以 NUL 开头（业务键不会以 NUL 开头）", a)
