@@ -349,6 +349,17 @@ func mergeFlightKey(cacheKey, mergeKey string) string {
 // GetOrLoadWithSourceTTLKeyed 按调用注入的 source 回源并按 ttl 回填，
 // mergeKey 非空时按 (cacheKey, mergeKey) 在包内合并并发回源（#692）。
 //
+// ⚠️ mergeKey **只隔离 flight 侧**——回填键仍是 cacheKey，不是
+// (cacheKey, mergeKey)（#701）。反例（null marker 投毒序列）：cacheKey=
+// "api-token"、mergeKey="tenantA" 的调用先到，其 source 返回 (nil, nil)
+// ⇒ 内层落 null marker（默认 NullTTL 1 分钟）；随后 mergeKey="tenantB"、
+// source 本可返回真值的调用在**前置检查**阶段就命中该 marker ⇒ 自己的
+// source 一次都不执行，直接拿到 (nil, nil)；真值形态同理——tenantA 的
+// 回源结果在 TTL 窗口内被 tenantB 的全部调用方静默复用。
+// ⇒ 规则：**不同值域必须用不同 cacheKey**（mergeKey 只承诺 flight 侧隔离）。
+// 需要缓存层也按 mergeKey 隔离时用 GetOrLoadWithSourceTTLKeyedEntry（回填键
+// 取 (cacheKey, mergeKey)）。
+//
 // 存在的理由（#353 的续作）：#353 裁定「按调用注入的 source 不参与
 // singleflight」——source 函数不可比较，按 key 合并会让等待者共享先到者
 // 的回源结果（同 key 不同调用方注入不同回源时，可能拿到别的调用方凭据取回
@@ -365,7 +376,7 @@ func mergeFlightKey(cacheKey, mergeKey string) string {
 //     (cacheKey, mergeKey)，不同 mergeKey 各回源一次（**仅 flight 侧**——
 //     缓存条目本身仍按 cacheKey 共享：缓存键的语义由调用方定，合并键只管
 //     flight 侧；后到者会命中前者写入的条目、自己回源 0 次，这是既有
-//     缓存语义，不是合并语义）；
+//     缓存语义，不是合并语义；⚠️ 该边界与投毒反例见首段 ⚠ 条目）；
 //   - **合并的前提由调用方声明**：mergeKey 相同即调用方承诺「同 mergeKey 的
 //     回源语义等价」，leader 用首个调用方注入的那份 source 执行共享回源。
 //
