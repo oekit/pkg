@@ -148,9 +148,16 @@ func AnyToStr(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
-// AnyToInt 任意类型转 int，无法转换返回 0。
+// AnyToInt 任意类型转 int，无法转换或超出当前平台 int 表示范围返回 0。
+//
+// 口径与 AnyToInt32 对齐：32 位平台上 int64 越界值按「无法转换」返回 0，
+// 不做静默截断回绕（oekit/oekit#388 首轮 CodeQL 告警收口）。
 func AnyToInt(v any) int {
-	return int(AnyToInt64(v))
+	i, ok := anyToInt64OK(v)
+	if !ok || i < math.MinInt || i > math.MaxInt {
+		return 0
+	}
+	return int(i)
 }
 
 // AnyToInt64 任意类型转 int64，无法转换返回 0。
