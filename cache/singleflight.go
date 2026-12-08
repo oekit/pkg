@@ -23,9 +23,15 @@ import (
 //
 // 取值理由（仓规「跨区间取值须在包文档声明理由」）：共享加载是读热路径，
 // 30s 位于探测类（≤10s）与治理类（≤60s）之间——给慢依赖留出余量，又不让
-// 故障源占键一个完整治理周期。超时是 context deadline，行为良好的 Source
-// 会随 ctx.Done() 退出；无视 ctx 的 Source 仍受 flight 键随函数返回释放的
-// 保护（超时后该轮不再阻塞新调用）。
+// 故障源占键一个完整治理周期。超时是 context deadline：**行为良好、随
+// ctx.Done() 退出的 Source** 才受这 30s 上界保护（它返回 ⇒ flight 闭包返回
+// ⇒ flight 键随闭包释放）。
+//
+// ⚠️ 无视 ctx 的 Source 不受该上界保护（#702）：deadline 只取消 loadCtx，
+// **夺不回 flight 键**——键的摘除在 Flight.Do 的 defer 里，只在闭包函数自然
+// 返回后执行。这类 Source 会一直占住 flight 键直至其自然返回；期间同键的
+// 新调用方命中仍在册的调用、成为 waiter 阻塞等待（自带 ctx 的调用方在
+// Source 自然返回前一直阻塞；带 deadline 的调用方在自己的 ctx 取消时才返回）。
 const sharedLoadTimeout = 30 * time.Second
 
 // noMissLoader 是包内能力接口：回源加载且**不计入读计数**（pkg#90、#250）。
@@ -210,9 +216,10 @@ func (sf *SingleFlightCache[T]) loadOnce(ctx context.Context, key string, path s
 //
 // 共享回源的生命周期（#566）：flight 闭包在 context.WithoutCancel(ctx) 上
 // 执行并套 [sharedLoadTimeout] 上界——leader 断开/超时不再把取消传染给同批
-// waiter（同 Checker 的共享刷新纪律，pkg#352），hung source 也不会永久占住
-// flight 键。首轮结果仍由全体调用方共享（含 leader 自己：它拿到的是共享
-// 回源的结果，不是自己 ctx 的取消）。
+// waiter（同 Checker 的共享刷新纪律，pkg#352）。⚠️ 该上界只对**随 ctx 取消
+// 返回的 source** 生效：无视 ctx 的 source 会占住 flight 键直至其自然返回，
+// 期间同 key 的新调用方成为 waiter 阻塞等待（#702）。首轮结果仍由全体调用方
+// 共享（含 leader 自己：它拿到的是共享回源的结果，不是自己 ctx 的取消）。
 func (sf *SingleFlightCache[T]) GetOrLoad(ctx context.Context, key string) (*T, error) {
 	// 1. 先查缓存（命中即返——含值为 nil 的真值命中，#203）
 	value, hit, err := sf.peek(ctx, key)
@@ -382,8 +389,11 @@ func mergeFlightKey(cacheKey, mergeKey string) string {
 //
 // 共享回源的生命周期（与 GetOrLoad 同口径，#566）：flight 闭包跑在
 // context.WithoutCancel(ctx) 上并套 sharedLoadTimeout（30s）上界——leader
-// 断开/超时不再把取消传染给同批 waiter，hung source 也不会永久占住 flight
-// 键。waiter 自身的 ctx 取消仍然即时返回（与 GetOrLoad 的 waiter 语义一致）。
+// 断开/超时不再把取消传染给同批 waiter。⚠️ 该上界只对**随 ctx 取消返回的
+// source** 生效：无视 ctx 的 source 会占住 flight 键直至其自然返回，期间同
+// (cacheKey, mergeKey) 的新调用方命中仍在册的调用、成为 waiter 阻塞等待
+// （#702）。waiter 自身的 ctx 取消仍然即时返回（与 GetOrLoad 的 waiter 语义
+// 一致）。
 //
 // 命中语义与内层能力与 GetOrLoadWithSourceTTL 完全一致：前置检查走非删除式
 // 读路径（Peek，pkg#72；命中即返含 nil 值真值命中，#203），负缓存
@@ -506,8 +516,9 @@ const refreshFlightKeyPrefix = "\x00refresh:"
 // 共享刷新的生命周期（2026-12-02 第七轮审计·数据族 条目 4e，对齐 GetOrLoad
 // 的 #566 纪律）：flight 闭包在 context.WithoutCancel(ctx) 上执行并套
 // [sharedLoadTimeout] 上界——leader 断开/超时不再把取消传染给同批等待的
-// Refresh，hung source 也不会永久占住 flight 键。首轮结果仍由全体调用方
-// 共享（含 leader 自己）。
+// Refresh。⚠️ 该上界只对**随 ctx 取消返回的 source** 生效：无视 ctx 的
+// source 会占住 flight 键直至其自然返回，期间同 key 的新调用方成为 waiter
+// 阻塞等待（#702）。首轮结果仍由全体调用方共享（含 leader 自己）。
 func (sf *SingleFlightCache[T]) Refresh(ctx context.Context, key string) (*T, error) {
 	val, err := sf.flight.Do(ctx, refreshFlightKeyPrefix+key, func(ctx context.Context) (*T, error) {
 		// #566 同款纪律：共享刷新与 leader 生命周期解耦（取值保留、取消/
