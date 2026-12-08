@@ -2,6 +2,10 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.74.1] — 2026-12-08
+
+- fix(convert): AnyToInt 补 math.MinInt/MaxInt 边界检查对齐 AnyToInt32（oekit/oekit#388 CodeQL Alert #1）
+
 ## [v0.74.0] — 2026-12-08
 
 - feat(cache): KeyedEntry 变体按 (cacheKey, mergeKey) 回填 + godoc 首段披露 null marker 投毒（#701）; fix(cache): 共享回源 30s 上界条件式披露（#702）; docs(secretx): OpenWithAAD/Open 补 passphrase KDF 成本口径与钥环指引（#703）; test(audit): 补齐 7 项测试清单（#704）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）
