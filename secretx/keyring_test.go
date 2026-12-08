@@ -419,3 +419,152 @@ func openErr(t *testing.T, ring *KeyRing, ct string) error {
 	}
 	return err
 }
+
+// TestKeyRingCrossFormNeedsRotationWithAAD 跨形态钥环（primary=passphrase
+// 形态、历史钥=原始钥形态）× AAD 的 NeedsRotationWithAAD 三态：历史钥封 ⇒
+// true / primary 封 ⇒ false / 无关钥封 ⇒ false。
+//
+// 为什么测这个：NeedsRotationWithAAD 此前只用纯原始钥钥环测过——「primary 是
+// passphrase 形态、历史钥是原始钥形态」正是 NewKeyRingWithBoxes 的头号卖点
+// 场景；若回归成「忘按形态筛钥（对形态不符候选误做 KDF）」或「primary 命中
+// 判定错位」，现有测试抓不住。
+func TestKeyRingCrossFormNeedsRotationWithAAD(t *testing.T) {
+	rawBox, err := NewBox(mustKey(t, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	passBox, err := NewPassphraseBox("correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBox, err := NewBox(mustKey(t, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := NewKeyRingWithBoxes(passBox, rawBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	aad := []byte("credential:row-42")
+	oldSealed, err := rawBox.SealWithAAD([]byte("secret"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primarySealed, err := passBox.SealWithAAD([]byte("secret"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedSealed, err := otherBox.SealWithAAD([]byte("secret"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		ct   string
+		want bool
+	}{
+		{"历史钥（原始钥形态）封的密文", oldSealed, true},
+		{"primary（passphrase 形态）封的密文", primarySealed, false},
+		{"无关钥封的密文", unrelatedSealed, false},
+	}
+	for _, c := range cases {
+		if got := ring.NeedsRotationWithAAD(c.ct, aad); got != c.want {
+			t.Fatalf("%s：NeedsRotationWithAAD got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestKeyRingOpenWithAADRetainsFirstInternalError firstErr 分支：候选返回
+// **非密文类错误**（内部故障）时，OpenWithAAD 必须保留它，并在全体候选失败后
+// **优先上抛**——而不是用统一的 ErrBadCiphertext 把它吃掉（内部故障消失在统一
+// 表述里就再也查不到）。
+//
+// 为什么测这个：firstErr 分支当前几乎不可达（KDF/GCM 不产内部错），没有钉子
+// 意味着未来重构可能把它改成「首个错误直接上抛」或「内部错被统一表述吃掉」
+// 而无人察觉。
+//
+// 注入手段是**包内伪 Box**：aead 置 nil ⇒ 解封走 aeadOrErr 的「Box 未初始化」
+// 出口——那既不是 ErrBadCiphertext 也不是 ErrUnsupportedVersion（只有包内能
+// 改未导出字段，外部无法构造这种 Box）。
+func TestKeyRingOpenWithAADRetainsFirstInternalError(t *testing.T) {
+	// 密文由一把**不在任何钥环里**的钥封 ⇒ 任何候选都解不开
+	ctBox, err := NewBox(mustKey(t, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := mustSeal(t, ctBox, "secret")
+
+	t.Run("内部错误来自历史钥候选", func(t *testing.T) {
+		primary, err := NewBox(mustKey(t, 32)) // 钥错 ⇒ ErrBadCiphertext
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldBox, err := NewBox(mustKey(t, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring, err := NewKeyRingWithBoxes(primary, oldBox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldBox.aead = nil // 注入内部错误（构造期合法，此刻失效）
+
+		_, err = ring.Open(ct)
+		if err == nil {
+			t.Fatal("解封本应失败")
+		}
+		if errors.Is(err, ErrBadCiphertext) {
+			t.Fatalf("内部错误不得被统一的 ErrBadCiphertext 吃掉，got %v", err)
+		}
+		if !strings.Contains(err.Error(), "未初始化") {
+			t.Fatalf("应上抛内部错误本身（Box 未初始化），got %v", err)
+		}
+	})
+
+	t.Run("内部错误来自 primary 候选（优先于密文类错误）", func(t *testing.T) {
+		primary, err := NewBox(mustKey(t, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrongBox, err := NewBox(mustKey(t, 32)) // 钥错 ⇒ ErrBadCiphertext
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring, err := NewKeyRingWithBoxes(primary, wrongBox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		primary.aead = nil // 注入内部错误
+
+		_, err = ring.Open(ct)
+		if err == nil {
+			t.Fatal("解封本应失败")
+		}
+		if errors.Is(err, ErrBadCiphertext) {
+			t.Fatalf("内部错误不得被统一的 ErrBadCiphertext 吃掉，got %v", err)
+		}
+		if !strings.Contains(err.Error(), "未初始化") {
+			t.Fatalf("应上抛内部错误本身（Box 未初始化），got %v", err)
+		}
+	})
+
+	t.Run("候选全是密文类错误时仍是统一表述", func(t *testing.T) {
+		w1, err := NewBox(mustKey(t, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w2, err := NewBox(mustKey(t, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring, err := NewKeyRingWithBoxes(w1, w2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ring.Open(ct); !errors.Is(err, ErrBadCiphertext) {
+			t.Fatalf("无内部错误时应统一表述为 ErrBadCiphertext，got %v", err)
+		}
+	})
+}

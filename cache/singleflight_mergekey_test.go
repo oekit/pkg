@@ -546,3 +546,127 @@ func waitFor(t *testing.T, cond func() bool, timeout time.Duration, msg string) 
 	}
 	t.Fatalf("等待超时：%s", msg)
 }
+
+// TestSingleFlightCache_GetOrLoadWithSourceTTLKeyed_ErrorSharedByWaiters
+// 合并路径的**错误共享**：leader 回源失败 ⇒ 全体 waiter 拿到**同一个 error
+// 身份**（不是各自重新回源得到的副本）；flight 键释放后下一次调用重新回源
+// ——错误既不被钉进 flight 结果，也不进缓存。
+//
+// 为什么测这个：现有合并用例只覆盖成功路径。若回归成「错误被钉进 flight 结果」
+// 或「waiter 各自重新回源（合并对错误路径失效）」，那些用例全绿。
+func TestSingleFlightCache_GetOrLoadWithSourceTTLKeyed_ErrorSharedByWaiters(t *testing.T) {
+	const n = 4
+	inner := &noStoreAside[string]{}
+	sf := NewSingleFlightCache(inner)
+	ctx := context.Background()
+
+	sentinel := errors.New("回源失败")
+	var calls atomic.Int64
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAll)
+
+	src := func(ctx context.Context, key string) (*string, time.Duration, error) {
+		calls.Add(1)
+		<-release
+		return nil, 0, sentinel
+	}
+
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			_, err := sf.GetOrLoadWithSourceTTLKeyed(ctx, "k", "tenant-a", src, 0)
+			errs[i] = err
+		})
+	}
+	close(start)
+	waitFor(t, func() bool { return calls.Load() >= 1 }, 5*time.Second, "leader 未进入回源")
+	time.Sleep(100 * time.Millisecond) // 沉降窗口：其余调用方落进同一个 flight
+	releaseAll()
+	wg.Wait()
+
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("调用方 %d 应拿到回源错误", i)
+		}
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("调用方 %d 应命中哨兵错误，got %v", i, err)
+		}
+		if err != errs[0] {
+			t.Fatalf("调用方 %d 的错误身份应与 leader 同一（错误共享），got %v vs %v", i, err, errs[0])
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("同 mergeKey 的失败回源应只发生 1 次（合并对错误路径同样生效），got %d", got)
+	}
+
+	// flight 键释放后下一次调用重新回源（错误不被钉住）
+	if _, err := sf.GetOrLoadWithSourceTTLKeyed(ctx, "k", "tenant-a", src, 0); !errors.Is(err, sentinel) {
+		t.Fatalf("第二次调用应重新回源并再次拿到哨兵错误，got %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("flight 键释放后应重新回源，回源次数 want 2 got %d", got)
+	}
+}
+
+// TestSingleFlightCache_KeyedPath_DegenerateInnerDropsInjection 退化口径：
+// 内层既不是 noMissLoader 也不是 SourceInjector（普通 CacheAside）时，合并
+// 路径落回 inner.GetOrLoad——注入的 source 与 ttl **双双丢弃**（能力缺失是
+// 内层的事实，与既有 GetOrLoadWithSourceTTL 同一退化口径）。
+//
+// 为什么测这个：该退化分支此前对 Keyed 方法零覆盖。若回归成「注入的 source
+// 被静默使用但 ttl 丢失」之类的半退化形态，现有用例抓不住。
+func TestSingleFlightCache_KeyedPath_DegenerateInnerDropsInjection(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		call func(sf *SingleFlightCache[string], ctx context.Context, src SourceFuncWithTTL[string]) (*string, error)
+	}{
+		{"合并路径 GetOrLoadWithSourceTTLKeyed", func(sf *SingleFlightCache[string], ctx context.Context, src SourceFuncWithTTL[string]) (*string, error) {
+			return sf.GetOrLoadWithSourceTTLKeyed(ctx, "k", "tenant-a", src, time.Minute)
+		}},
+		{"复合键变体 GetOrLoadWithSourceTTLKeyedEntry", func(sf *SingleFlightCache[string], ctx context.Context, src SourceFuncWithTTL[string]) (*string, error) {
+			return sf.GetOrLoadWithSourceTTLKeyedEntry(ctx, KeyedEntry{CacheKey: "k", MergeKey: "tenant-a"}, src, time.Minute)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var ctorCalls atomic.Int64
+			local := NewLocalCache(LocalConfig[string]{
+				TTL: time.Minute,
+				Source: func(ctx context.Context, key string) (*string, error) {
+					ctorCalls.Add(1)
+					return ptr("ctor"), nil
+				},
+			})
+			t.Cleanup(func() { _ = local.Close(context.Background()) })
+			// plainAside（同包既有 helper）只暴露 CacheAside 能力——刻意不实现
+			// SourceInjector ⇒ 注入路径退化到 inner.GetOrLoad。
+			sf := NewSingleFlightCache(&plainAside[string]{inner: local})
+
+			var injectedCalls atomic.Int64
+			src := func(ctx context.Context, key string) (*string, time.Duration, error) {
+				injectedCalls.Add(1)
+				return ptr("injected"), 0, nil
+			}
+
+			got, err := c.call(sf, ctx, src)
+			if err != nil {
+				t.Fatalf("退化口径不应报错: %v", err)
+			}
+			if got == nil || *got != "ctor" {
+				t.Fatalf("退化口径应落回内层构造期回源 ctor，got %v", got)
+			}
+			if got := injectedCalls.Load(); got != 0 {
+				t.Fatalf("内层不支持按调用注入时，注入的 source 应被丢弃，实际被调用 %d 次", got)
+			}
+			if got := ctorCalls.Load(); got != 1 {
+				t.Fatalf("退化口径应落到 inner.GetOrLoad，构造期 source 调用次数 want 1 got %d", got)
+			}
+		})
+	}
+}

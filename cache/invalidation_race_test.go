@@ -235,3 +235,73 @@ func TestSingleFlightCache_DelDuringInFlightLoad_SkipsNullMarkerBackfill(t *test
 		t.Fatalf("null marker 不得回填 ⇒ 应回源 2 次, got %d", got)
 	}
 }
+
+// TestSingleFlightCache_KeyedPathDelDuringInFlightLoad_DoesNotBackfillStale
+// 合并回源（按调用注入 source + 显式合并键）进行中同 key 被 Del ⇒ 世代守卫
+// 放弃回填：在途回源取到的旧值不得复活，失效后的下一次读必须重新回源。
+//
+// 为什么测这个：世代守卫（setWithTTLIfGen）此前只在**构造期 Source 的普通
+// 路径**上有 -race 组合用例；合并路径走的是 loadOnce 的注入分支，世代复查
+// 同样必须生效（否则写后失效在合并路径上被击穿）。本用例进 -race 常规跑。
+func TestSingleFlightCache_KeyedPathDelDuringInFlightLoad_DoesNotBackfillStale(t *testing.T) {
+	inner := NewLocalCache(LocalConfig[string]{TTL: time.Minute})
+	t.Cleanup(func() { _ = inner.Close(context.Background()) })
+	sf := NewSingleFlightCache[string](inner)
+	ctx := context.Background()
+
+	var (
+		calls   atomic.Int64
+		entered = make(chan struct{})
+		release = make(chan struct{})
+		mu      sync.Mutex
+		current = "old"
+	)
+	// 首次调用先取走当前值（模拟查询已发生）再等放行——放行前主测 goroutine
+	// 可以完成 Del，制造「回源拿到的是失效前旧值、返回发生在失效之后」的窗口。
+	src := func(ctx context.Context, key string) (*string, time.Duration, error) {
+		n := calls.Add(1)
+		mu.Lock()
+		v := current
+		mu.Unlock()
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		return &v, 0, nil
+	}
+
+	done := make(chan loadResult, 1)
+	go func() {
+		v, err := sf.GetOrLoadWithSourceTTLKeyed(ctx, "k", "tenant-a", src, 0)
+		done <- loadResult{v, err}
+	}()
+
+	<-entered // 合并回源在途（已取走旧值）
+	mu.Lock()
+	current = "new" // 模拟写库
+	mu.Unlock()
+	if err := sf.Del(ctx, "k"); err != nil {
+		t.Fatalf("Del: %v", err)
+	}
+	close(release) // 回源返回旧值（取数在 Del 之前）
+
+	r := <-done
+	if r.err != nil {
+		t.Fatalf("在途回源应成功: %v", r.err)
+	}
+	if r.v == nil || *r.v != "old" {
+		t.Fatalf("在途回源应把取到的旧值返回给发起方, got %v", r.v)
+	}
+
+	// 失效必须生效：旧值不得回填 ⇒ 下一次读重新回源拿新值
+	v, err := sf.GetOrLoadWithSourceTTLKeyed(ctx, "k", "tenant-a", src, 0)
+	if err != nil {
+		t.Fatalf("GetOrLoadWithSourceTTLKeyed: %v", err)
+	}
+	if v == nil || *v != "new" {
+		t.Fatalf("Del 后的下一次读应拿到新值 new, got %v", v)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("旧值不得回填 ⇒ 应回源 2 次, got %d", got)
+	}
+}
