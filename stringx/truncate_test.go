@@ -33,6 +33,43 @@ func TestTruncBytesRuneAligned(t *testing.T) {
 	}
 }
 
+func TestTruncTailBytesRuneAligned(t *testing.T) {
+	s := "技能名字很长"                           // 每字 3 字节
+	out, truncated := TruncTailBytes(s, 4) // 预算落在第 2 字内 → 前移到完整 rune 边界保尾
+	if !truncated || out != "长" {
+		t.Fatalf("out=%q truncated=%v（应前移到完整 rune 边界）", out, truncated)
+	}
+	if out2, tr := TruncTailBytes(s, len(s)); tr || out2 != s {
+		t.Fatalf("预算足够应原样返回: %q %v", out2, tr)
+	}
+	if out3, tr := TruncTailBytes(s, 0); !tr || out3 != "" {
+		t.Fatalf("零预算应返回空串: %q %v", out3, tr)
+	}
+	if out4, tr := TruncTailBytes(s, -1); !tr || out4 != "" {
+		t.Fatalf("负预算按全截断: %q %v", out4, tr)
+	}
+}
+
+// 与 TestTruncNeverInvalidUTF8 同判据：任何预算下 TruncTailBytes 都不产出
+// 非法 UTF-8，且结果恒 ≤ 预算（#720 保尾口径）。
+func TestTruncTailNeverInvalidUTF8(t *testing.T) {
+	mixed := "中文响应体body🎉被按字节切断ABC就会产出非法UTF-8"
+	for budget := 0; budget <= len(mixed)+2; budget++ {
+		out, _ := TruncTailBytes(mixed, budget)
+		if !utf8.ValidString(out) {
+			t.Fatalf("预算 %d 产出非法 UTF-8: %q", budget, out)
+		}
+		if len(out) > budget && budget > 0 {
+			t.Fatalf("预算 %d 超出: %q（%d 字节）", budget, out, len(out))
+		}
+	}
+	// 预算 7 落在「法」字中间 → 前移到 rune 起点，保完整 5 字节 "UTF-8"
+	//（结果比预算更短，不会越过 limit——#720 口径）。
+	if out, _ := TruncTailBytes(mixed, 7); out != "UTF-8" {
+		t.Fatalf("保尾截断取错侧: %q", out)
+	}
+}
+
 func TestTruncEllipsis(t *testing.T) {
 	if got := TruncEllipsis("abcdef", 3); got != "abc…" {
 		t.Fatalf("got %q", got)
