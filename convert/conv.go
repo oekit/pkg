@@ -172,6 +172,14 @@ func AnyToInt64(v any) int64 {
 	return v64
 }
 
+// AnyToInt64OK 任意类型转 int64 的 ok 形态（#721 导出）：「转换不了」与
+// 「转换成了 0」在此分得开——事件载荷/JSON 往返消费方需要区分「字段缺失
+// 或形态不对」与「值恰为零」，不能让零值伪装成缺失。判定与 AnyToInt64
+// 同一单源（anyToInt64OK），本函数只是把既有的内部 ok 位导出。
+func AnyToInt64OK(v any) (int64, bool) {
+	return anyToInt64OK(v)
+}
+
 // float64ToUint64Safe 浮点转 uint64：NaN/±Inf、负数与超出 uint64 表示范围的值返回 0。
 func float64ToUint64Safe(f float64) uint64 {
 	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= 18446744073709551616 {
