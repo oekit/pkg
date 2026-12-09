@@ -2,6 +2,16 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.76.0] — 2026-12-09
+
+- - feat(stringx): 补 TruncTailBytes 保尾字节截断——跨仓三份同源副本归一（#720）
+- feat(convert): 导出 AnyToInt64OK + map[string]any 宽松取值家族（MapGetString/MapGetBool/MapGetInt64/MapGetInt/MapGetStringMap）——下游事件载荷归一三份手写收编（#721）
+- feat(envx): 新增 K=V 环境变量清单纪律包（ValidateKVList/MergeKVNoOverride/ResolveWhitelist——校验/键冲突即拒不静默覆盖/确定性排序/白名单解析）（#722）
+- feat(encoding): 补 Sha256Tee 单遍 tee 哈希——写入同时流式算摘要（#723）
+- feat(pkg): 微助手三件——slicex.AppendIfAbsent / stringx.FirstLine / contextx.Alive（#724）
+
+关联问题单：pkg#720、pkg#721、pkg#722、pkg#723、pkg#724。
+
 ## [v0.75.0] — 2026-12-09
 
 - feat(procx): WaitOrKill 限时收尸原语——非阻塞探活 + 超时收刀 + 真死因取回（#717）
