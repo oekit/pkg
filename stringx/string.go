@@ -331,3 +331,12 @@ func SplitByComma(str string) []string {
 func JoinByComma(str []string) string {
 	return strings.Join(str, ",")
 }
+
+// FirstLine 取 s 的第一行并去首尾空白（#724：命令输出/错误摘要的标题行）。
+// 无换行符时整串视为一行；空串返回空串。
+func FirstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}

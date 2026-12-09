@@ -85,3 +85,21 @@ func TestFlatten(t *testing.T) {
 		t.Errorf("expected %v, got %v", expected, got)
 	}
 }
+
+func TestAppendIfAbsent(t *testing.T) {
+	got := AppendIfAbsent([]string{"a", "b"}, "c")
+	if len(got) != 3 || got[2] != "c" {
+		t.Fatalf("追加新值: %v", got)
+	}
+	same := []string{"a", "b"}
+	if got := AppendIfAbsent(same, "a"); len(got) != 2 || &got[0] != &same[0] {
+		t.Fatalf("已存在应原样返回: %v", got)
+	}
+	if got := AppendIfAbsent(nil, "x"); len(got) != 1 || got[0] != "x" {
+		t.Fatalf("nil 起步: %v", got)
+	}
+	nums := AppendIfAbsent([]int{1, 2}, 2)
+	if len(nums) != 2 {
+		t.Fatalf("泛型同样生效: %v", nums)
+	}
+}
