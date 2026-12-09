@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"hash/fnv"
+	"io"
 )
 
 // Fnv1a64 返回数据的 64 位 FNV-1a 哈希值（非加密哈希，用于缓存分片/内容粗校验）。
@@ -32,6 +33,25 @@ func Sha256Hex(data []byte) string {
 // Sha256 返回字符串的 SHA-256 十六进制字符串。
 func Sha256(str string) string {
 	return Sha256Hex([]byte(str))
+}
+
+// Sha256Tee 把 r 的内容单遍写入 w 的同时计算 SHA-256 摘要（#723）。
+//
+// 「落盘/上传/下载的同时算摘要」要的是单遍流式——先写后读再哈希要么多一遍
+// I/O，要么把大文件整个读进内存。本函数用 io.MultiWriter tee 一次完成，
+// 返回写入字节数与十六进制摘要（与 Sha256Hex 同口径）。
+//
+// 出错语义：返回 err 时 w 可能只写入了部分内容、hexDigest 无效——调用方按
+// 写失败处置（回滚/丢弃），不要拿部分摘要做比对。典型消费：artifact 落盘
+// 自证（写文件 + 得到 manifest 摘要）、上传/下载两侧摘要对账。
+func Sha256Tee(r io.Reader, w io.Writer) (n int64, hexDigest string, err error) {
+	h := sha256.New()
+	tee := io.MultiWriter(w, h)
+	n, err = io.Copy(tee, r)
+	if err != nil {
+		return n, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Base64Encode 返回字符串的 Base64 编码。

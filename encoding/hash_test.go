@@ -2,6 +2,8 @@ package encoding
 
 import (
 	"bytes"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -94,4 +96,47 @@ func TestBase64BytesSiblings(t *testing.T) {
 	if _, err := Base64DecodeBytes("!!not-base64!!"); err == nil {
 		t.Fatal("invalid input must error")
 	}
+}
+
+// TestSha256Tee #723：单遍 tee 的摘要与字节数判据——摘要与 Sha256Hex 同口径、
+// 写失败时摘要无效（调用方不得拿部分摘要做比对）。
+func TestSha256Tee(t *testing.T) {
+	content := []byte("hello 你好 🎉 tee")
+	var buf bytes.Buffer
+	n, digest, err := Sha256Tee(bytes.NewReader(content), &buf)
+	if err != nil {
+		t.Fatalf("Sha256Tee err = %v", err)
+	}
+	if n != int64(len(content)) || buf.Len() != len(content) {
+		t.Fatalf("字节数 n=%d buf=%d want %d", n, buf.Len(), len(content))
+	}
+	if digest != Sha256Hex(content) {
+		t.Fatalf("摘要与 Sha256Hex 不同口径: %s", digest)
+	}
+	// 空输入
+	var empty bytes.Buffer
+	if n, digest, err = Sha256Tee(strings.NewReader(""), &empty); err != nil || n != 0 || digest != Sha256Hex(nil) {
+		t.Fatalf("空输入: n=%d digest=%s err=%v", n, digest, err)
+	}
+	// 写失败：返回 err 且摘要无效，已写部分如实上报
+	if _, digest, err = Sha256Tee(bytes.NewReader(content), &failWriterAt{limit: 5}); err == nil {
+		t.Fatal("写失败必须报错")
+	}
+	if digest != "" {
+		t.Fatalf("失败路径摘要必须无效: %s", digest)
+	}
+}
+
+// failWriterAt 写到 limit 字节后永远报错。
+type failWriterAt struct{ limit int }
+
+func (f *failWriterAt) Write(p []byte) (int, error) {
+	if f.limit <= 0 {
+		return 0, errors.New("boom")
+	}
+	f.limit -= len(p)
+	if f.limit < 0 {
+		return len(p) + f.limit, errors.New("boom mid-write")
+	}
+	return len(p), nil
 }
