@@ -59,7 +59,7 @@ func WaitOrKill(cmd *exec.Cmd, probe time.Duration) error {
 	})
 	if probe == 0 {
 		// 无探活窗：立即收刀再取（收刀错误无可采取的动作，状态由 Wait 给出）。
-		_ = cmd.Process.Kill()
+		cmd.Process.Kill() //nolint:errcheck // 收刀错误无可采取动作（状态由收尾 Wait 给出）
 		return (<-ch).err
 	}
 	timer := time.NewTimer(probe)
@@ -70,7 +70,7 @@ func WaitOrKill(cmd *exec.Cmd, probe time.Duration) error {
 	case <-timer.C:
 		// 还活着：收刀，让 goroutine 里的 Wait 尽快返回并回收；
 		// 收刀错误无可采取的动作（状态由收尾 Wait 给出），忽略。
-		_ = cmd.Process.Kill()
+		cmd.Process.Kill() //nolint:errcheck // 收刀错误无可采取动作（状态由收尾 Wait 给出）
 		return (<-ch).err
 	}
 }
