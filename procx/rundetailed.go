@@ -8,9 +8,9 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/oekit/pkg/gosafe"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/oekit/pkg/errors"
 )
@@ -218,26 +218,13 @@ func localDeadlineFired(ctx, cctx context.Context) bool {
 	return !ok || parentDeadline.After(cctxDeadline)
 }
 
-// tailSnippet 取字符串尾部至多 limit 字节，起点回退到 rune 边界（runtime#123）。
+// tailSnippet 取字符串尾部至多 limit 字节，起点回退到 rune 边界。
 //
-// 直接按字节切 `s[len(s)-limit:]` 会腰斩 UTF-8 多字节字符——本仓错误文化
-// 全中文，stderr 超 400 字节时切点落在汉字中间是常态。半个字符进错误文案后
-// utf8.ValidString 都过不了，下游日志/JSON 序列化拿到坏数据（对齐 oekit/pkg#419
-// 与 agent#57 的判词）。回退只会让尾巴更短（最多少一个 rune），不会越过 limit。
+// 判据单源 stringx.TruncTailBytes（#720 收编：与下游 runtime 的 TruncateTail
+// 三副本归一）。回退只会让尾巴更短（最多少一个 rune），不会越过 limit。
 func tailSnippet(s string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(s) <= limit {
-		return s
-	}
-	cut := len(s) - limit
-	// cut < len(s) 恒成立（len(s) > limit）；utf8.RuneStart 对非法字节也返回
-	// true（非 10xxxxxx 续字节），故不会越过一个坏序列继续回退。
-	for cut < len(s) && !utf8.RuneStart(s[cut]) {
-		cut++
-	}
-	return s[cut:]
+	out, _ := stringx.TruncTailBytes(s, limit)
+	return out
 }
 
 // noteTruncated 超限截断时在对应流尾部留痕（调用方可见「有内容被丢」）。

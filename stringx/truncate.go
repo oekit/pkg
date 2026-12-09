@@ -34,6 +34,28 @@ func TruncBytes(s string, budget int) (string, bool) {
 	return s[:cut], true
 }
 
+// TruncTailBytes 按字节预算保留 s 的**尾部**（TruncBytes 的对偶：保头 vs 保尾），
+// 切点前移对齐到 RuneStart 边界——直接按字节切 `s[len(s)-budget:]` 会腰斩
+// UTF-8 多字节字符，半个字符进错误文案后下游日志/JSON 序列化拿到非法 UTF-8
+// （oekit/pkg#419 同源判词；下游 stderr 尾部取样场景见 #720）。第二个返回值 =
+// 是否真发生了截断。budget<0 视为非法上限，按"全部截断"处理（返回空串），
+// 不 panic；回退只会让结果更短（最多少一个码点），不会超过 budget。
+func TruncTailBytes(s string, budget int) (string, bool) {
+	if budget < 0 {
+		return "", true
+	}
+	if len(s) <= budget {
+		return s, false
+	}
+	cut := len(s) - budget
+	// cut < len(s) 恒成立（len(s) > budget）；utf8.RuneStart 对非法字节也返回
+	// true（非 10xxxxxx 续字节），故不会越过一个坏序列继续回退。
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return s[cut:], true
+}
+
 // TruncEllipsis 截断并追加省略号（列表/标题/事件载荷展示面统一语义）。
 // n<=0 返回省略号；无需截断时原样返回。
 //
