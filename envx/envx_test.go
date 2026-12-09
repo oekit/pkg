@@ -14,13 +14,13 @@ func TestCheckKVEntry(t *testing.T) {
 		want bool
 	}{
 		{"K=V", "K", true},
-		{"K=", "K", true},          // 空值合法（显式置空是常见语义）
-		{"=V", "", false},          // 键缺失
-		{"K", "", false},           // 没有 =（白名单名形态，不是 K=V）
-		{" K=V", "", false},        // 键含首部空白
-		{"K =V", "", false},        // 键含尾部空白
-		{"K=A=B", "K", true},       // 值含 = 原样（Cut 只切第一个）
-		{"", "", false},            // 空条目
+		{"K=", "K", true},    // 空值合法（显式置空是常见语义）
+		{"=V", "", false},    // 键缺失
+		{"K", "", false},     // 没有 =（白名单名形态，不是 K=V）
+		{" K=V", "", false},  // 键含首部空白
+		{"K =V", "", false},  // 键含尾部空白
+		{"K=A=B", "K", true}, // 值含 = 原样（Cut 只切第一个）
+		{"", "", false},      // 空条目
 	}
 	for _, tt := range tests {
 		key, ok := CheckKVEntry(tt.in)
