@@ -34,7 +34,7 @@ func TestTruncBytesRuneAligned(t *testing.T) {
 }
 
 func TestTruncTailBytesRuneAligned(t *testing.T) {
-	s := "技能名字很长"                           // 每字 3 字节
+	s := "技能名字很长"                          // 每字 3 字节
 	out, truncated := TruncTailBytes(s, 4) // 预算落在第 2 字内 → 前移到完整 rune 边界保尾
 	if !truncated || out != "长" {
 		t.Fatalf("out=%q truncated=%v（应前移到完整 rune 边界）", out, truncated)
