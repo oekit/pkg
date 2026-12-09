@@ -368,3 +368,21 @@ func TestJoinWith_SkipsEmptyElements(t *testing.T) {
 		t.Errorf("JoinByComma([a,\"\",b]) = %q, want \"a,,b\"（stdlib 占位语义）", got)
 	}
 }
+
+func TestFirstLine(t *testing.T) {
+	if got := FirstLine("first\nsecond\nthird"); got != "first" {
+		t.Fatalf("取首行: %q", got)
+	}
+	if got := FirstLine("  padded line\nx"); got != "padded line" {
+		t.Fatalf("去首尾空白: %q", got)
+	}
+	if got := FirstLine("no newline"); got != "no newline" {
+		t.Fatalf("无换行整串一行: %q", got)
+	}
+	if got := FirstLine(""); got != "" {
+		t.Fatalf("空串: %q", got)
+	}
+	if got := FirstLine("trailing spaces  "); got != "trailing spaces" {
+		t.Fatalf("尾空白: %q", got)
+	}
+}

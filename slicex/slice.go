@@ -127,3 +127,16 @@ func Flatten[T any](slices [][]T) []T {
 	}
 	return result
 }
+
+// AppendIfAbsent 追加 v 到 slice 末尾——仅当尚不存在时（#724）。
+// 存在则原 slice 原样返回（不追加、不重排）。去重语义是「集合追加」：
+// 与 Unique 的差别是本函数面向增量追加路径（调用方逐条收集，不想最后
+// 再全量去重一遍）。
+func AppendIfAbsent[T comparable](slice []T, v T) []T {
+	for _, existing := range slice {
+		if existing == v {
+			return slice
+		}
+	}
+	return append(slice, v)
+}
