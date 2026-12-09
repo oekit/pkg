@@ -222,6 +222,10 @@ packages:
     level: Experimental
     since: v0.61.0
     reason: 分片上传/断点续传会话面（CAS 进度 + 合并抢占 + 双源对账 + 孤儿清扫），v0.44.0 起立包。实测无下游消费方（0 个仓）；ChunkStore 存储后端接口面待第二个实现验证。
+  - pkg: envx
+    level: Experimental
+    since: v0.76.0
+    reason: K=V 环境变量清单纪律单源（形态校验/键冲突即拒不静默覆盖/确定性排序/白名单解析，#722 收编件——下游 goagent-runtime workspace/profile/container 三份分散实现将随升级委托）。首个生产消费方（goagent-runtime）随下一地板波接入，API 面（label 注入形态/ResolveWhitelist 静默跳过语义）未经过第二轮消费方打磨，先标 Experimental。
   - pkg: internal/logkv
     level: Experimental
     since: v0.61.0
