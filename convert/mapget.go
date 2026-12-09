@@ -2,8 +2,8 @@ package convert
 
 import (
 	"fmt"
-	"math"
 	"maps"
+	"math"
 )
 
 // mapget.go —— map[string]any 宽松取值家族（#721）。
