@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/oekit/pkg/gosafe"
 )
 
 // Flight 是被测 singleflight 的最小能力面，与
@@ -84,7 +86,7 @@ func runWaiterCtxCancel[T any](t *testing.T, f Flight[T]) {
 	block := make(chan struct{})
 
 	callerDone := make(chan struct{})
-	go func() {
+	gosafe.Go(func() {
 		defer close(callerDone)
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			close(entered)
@@ -92,7 +94,7 @@ func runWaiterCtxCancel[T any](t *testing.T, f Flight[T]) {
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	<-entered // caller 已占住 key
 
 	// waiter：短 ctx，应独立超时退出，不影响 caller
@@ -103,14 +105,14 @@ func runWaiterCtxCancel[T any](t *testing.T, f Flight[T]) {
 	// 而 block 只在 Do 返回后才关 ⇒ 死锁（测试挂到 go test 的 10 分钟超时，
 	// 而不是干脆地失败）。
 	errCh := make(chan error, 1)
-	go func() {
+	gosafe.Go(func() {
 		_, err := f.Do(wctx, "k", func(ctx context.Context) (T, error) {
 			t.Error("waiter 不应执行 fn")
 			var zero T
 			return zero, nil
 		})
 		errCh <- err
-	}()
+	})
 	var err error
 	select {
 	case err = <-errCh:
@@ -151,14 +153,14 @@ func runPanic[T any](t *testing.T, f Flight[T]) {
 
 	// caller panic
 	panicCh := make(chan any, 1)
-	go func() {
+	gosafe.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				panicCh <- r
 			}
 		}()
 		_, _ = f.Do(context.Background(), "k", fn)
-	}()
+	})
 
 	<-entered
 
@@ -166,7 +168,7 @@ func runPanic[T any](t *testing.T, f Flight[T]) {
 	waiterErrs := make(chan error, n)
 	joined := make(chan struct{}, n)
 	for range n {
-		go func() {
+		gosafe.Go(func() {
 			joined <- struct{}{}
 			_, err := f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 				t.Error("waiter 不应执行 fn")
@@ -174,7 +176,7 @@ func runPanic[T any](t *testing.T, f Flight[T]) {
 				return zero, nil
 			})
 			waiterErrs <- err
-		}()
+		})
 	}
 	for range n {
 		<-joined
@@ -221,14 +223,14 @@ func runForget[T any](t *testing.T, f Flight[T]) {
 	var calls atomic.Int32
 	gate := make(chan struct{})
 
-	go func() {
+	gosafe.Go(func() {
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			calls.Add(1)
 			<-gate
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	// 等 caller 进入（**有界**：实现若永远不调 fn，这里必须干脆地失败而不是
 	// 无限轮询挂到 go test 的 10 分钟超时）。
 	waitFor(t, "caller 未进入 fn", func() bool { return calls.Load() > 0 })
@@ -236,14 +238,14 @@ func runForget[T any](t *testing.T, f Flight[T]) {
 
 	// Forget 后新调用应能触发新 fn（不与旧 call 共享）
 	done := make(chan struct{})
-	go func() {
+	gosafe.Go(func() {
 		defer close(done)
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			calls.Add(1)
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -279,7 +281,7 @@ func runForgetRace[T any](t *testing.T, f Flight[T]) {
 
 	// G1：注册 c1（慢 fn）。
 	firstDone := make(chan struct{})
-	go func() {
+	gosafe.Go(func() {
 		defer close(firstDone)
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			calls.Add(1)
@@ -288,14 +290,14 @@ func runForgetRace[T any](t *testing.T, f Flight[T]) {
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	<-firstStarted
 
 	// Forget：c1 从实现里摘掉。
 	f.Forget("k")
 
 	// G2：注册 c2（同 key，**仍在飞行中**的慢 fn）。
-	go func() {
+	gosafe.Go(func() {
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			calls.Add(1)
 			close(secondStarted)
@@ -303,7 +305,7 @@ func runForgetRace[T any](t *testing.T, f Flight[T]) {
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	<-secondStarted
 
 	// G1 结束：它的收尾**不得**删掉还在飞行中的 c2。
@@ -318,14 +320,14 @@ func runForgetRace[T any](t *testing.T, f Flight[T]) {
 
 	// G3 到达：c2 仍在飞行中 ⇒ 应**加入**它，而不是另起一次 fn。
 	thirdDone := make(chan struct{})
-	go func() {
+	gosafe.Go(func() {
 		defer close(thirdDone)
 		_, _ = f.Do(context.Background(), "k", func(ctx context.Context) (T, error) {
 			calls.Add(1)
 			var zero T
 			return zero, nil
 		})
-	}()
+	})
 	select {
 	case <-thirdDone:
 		t.Fatal("G3 立即返回了：它没有加入仍在飞行中的 c2（旧 call 的收尾误删了 c2）")
@@ -440,7 +442,7 @@ func runNilCtx[T any](t *testing.T, f Flight[T]) {
 
 	// leader 路径：nil ctx 的首个调用不 panic，fn 收到非 nil ctx。
 	leaderDone := make(chan error, 1)
-	go func() {
+	gosafe.Go(func() {
 		//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
 		_, err := f.Do(nil, "k", func(ctx context.Context) (T, error) {
 			if ctx == nil {
@@ -452,13 +454,13 @@ func runNilCtx[T any](t *testing.T, f Flight[T]) {
 			return zero, nil
 		})
 		leaderDone <- err
-	}()
+	})
 	<-entered
 
 	// waiter 路径：nil ctx 的后来者挂上同一 call，等 leader 完成拿共享结果，
 	// 不得在等待分支 nil 解引用 panic。
 	waiterDone := make(chan error, 1)
-	go func() {
+	gosafe.Go(func() {
 		//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
 		_, err := f.Do(nil, "k", func(context.Context) (T, error) {
 			t.Error("waiter 不应执行 fn")
@@ -466,7 +468,7 @@ func runNilCtx[T any](t *testing.T, f Flight[T]) {
 			return zero, nil
 		})
 		waiterDone <- err
-	}()
+	})
 	time.Sleep(20 * time.Millisecond) // 等 waiter 挂上同一 call
 	close(release)
 
