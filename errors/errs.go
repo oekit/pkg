@@ -111,8 +111,8 @@ func inspect(errors []error) (res inspectResult) {
 			res.FirstErrorIdx = i
 		}
 
-		if merr, ok := err.(*MultiError); ok {
-			res.Capacity += len(merr.errors)
+		if children, ok := expandMultiError(err); ok {
+			res.Capacity += len(children)
 			res.ContainsMultiError = true
 		} else {
 			res.Capacity++
@@ -140,11 +140,10 @@ func fromSlice(errors []error) error {
 			continue
 		}
 
-		if nested, ok := err.(*MultiError); ok {
-			nonNilErrs = append(nonNilErrs, nested.errors...)
-		} else {
-			nonNilErrs = append(nonNilErrs, err)
-		}
+		// 展平：自家 MultiError 与 stdlib 多错误形态（Unwrap() []error）
+		// **递归**展开（#746）——聚合账目按**叶子错误**计，不按「装了几个
+		// 容器」计。深度上界 maxFlattenDepth 防成环链。
+		nonNilErrs = append(nonNilErrs, flattenErrors(err, 0)...)
 	}
 
 	return &MultiError{errors: nonNilErrs}
