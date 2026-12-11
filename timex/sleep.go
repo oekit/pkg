@@ -28,6 +28,14 @@ import (
 // ctx 为 nil 按 context.Background() 处理（矩阵 #159 的
 // contextx.OrBackground 同口径内联，保持 timex 零包内依赖）。
 //
+// 跨仓对账锚点（pkg#472）：concurrency/retry.Wait 是同一份
+// 「NewTimer + defer Stop + select{ctx.Done, timer.C}」形态的**逐字双生**
+// ——pkg 是零内部依赖底座、不能引 concurrency ⇒ 分层所致的合法双份，不是
+// 复制粘贴的破口。两侧**唯一已知差异**是 d<=0 口径：本函数在 d<=0 时直接
+// 返回 nil、不查 ctx，而 retry.Wait 让 timer 即时触发（ctx 已取消时两个
+// 分支同时就绪，select 随机 ⇒ 可能返回 ctx.Err()）。**一侧语义变更须两处
+// 同步**——这个锚点就是同步的凭据。
+//
 // 用法（可中断 sleep 典型形态）:
 //
 //	if err := timex.SleepContext(ctx, backoff); err != nil {
