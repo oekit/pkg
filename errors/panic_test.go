@@ -221,3 +221,62 @@ func TestRecoverTo_MissingCall_PanicPropagates(t *testing.T) {
 	_ = run()
 	t.Fatal("panic 应在上一步传播到这里")
 }
+
+// ── #470：类型信息读取面（ValueType）────────────────────────────────────────
+
+// valueTypeProbe 是类型名用例的探针（自定义 struct 类型）。
+type valueTypeProbe struct{ Code string }
+
+func TestPanicError_ValueType_MatchesErrorTextType(t *testing.T) {
+	// 读取面与 Error() 文本里的类型段必须**逐字一致**——同一条 %T 规则。
+	// 两处各写一份规则时，文本与读取面就会漂移（#470 的病灶形态）。
+	cases := []struct {
+		name  string
+		value any
+	}{
+		{"string", "boom"},
+		{"int", 42},
+		{"struct", valueTypeProbe{Code: "x"}},
+		{"error", stderrors.New("disk on fire")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pe := &PanicError{Value: tc.value}
+			want := fmt.Sprintf("%T", tc.value)
+			if got := pe.ValueType(); got != want {
+				t.Fatalf("ValueType() = %q, want %q", got, want)
+			}
+			text := pe.Error()
+			if !strings.Contains(text, want) {
+				t.Fatalf("Error() = %q, 文本里应含类型名 %q", text, want)
+			}
+			// 类型段位置固定："panic: <type>: <value>"——判据锚位置而不是
+			// 「含某个字符串」，否则断言会被值文本里的同名片段蒙混过关。
+			if !strings.HasPrefix(text, "panic: "+want+": ") {
+				t.Fatalf("Error() = %q, 类型段应紧跟 panic: 标记", text)
+			}
+		})
+	}
+}
+
+func TestPanicError_ValueType_NilValue(t *testing.T) {
+	// nil panic 值：类型名按 fmt 的 %T 口径为 "<nil>"（不 panic、不返回空串）。
+	pe := &PanicError{}
+	if got, want := pe.ValueType(), "<nil>"; got != want {
+		t.Fatalf("ValueType() = %q, want %q", got, want)
+	}
+}
+
+func TestPanicError_ValueType_ThroughWrapping(t *testing.T) {
+	// 读取面必须穿透 %w 包装——调用方拿到的通常是包装后的 error，
+	// 读取面若只在裸载体上可用，等于没有。
+	pe := &PanicError{Value: "boom"}
+	wrapped := fmt.Errorf("outer: %w", pe)
+	var got *PanicError
+	if !stderrors.As(wrapped, &got) {
+		t.Fatal("errors.As 应能穿透 %w 包装取回 *PanicError")
+	}
+	if want := fmt.Sprintf("%T", "boom"); got.ValueType() != want {
+		t.Fatalf("ValueType() = %q, want %q", got.ValueType(), want)
+	}
+}

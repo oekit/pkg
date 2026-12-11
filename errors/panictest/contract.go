@@ -51,6 +51,13 @@ type Checks struct {
 	// 这是 pkg/errors.PanicError 的附加承诺；core/chain 与 concurrency/async
 	// 的兼容载体只承诺包含 panic 值文本，不要求类型。
 	TextIncludesType bool
+
+	// ValueType 从 err（可能被 %w 包装）中取回 panic 值的类型名（%T 口径）。
+	//
+	// 为 nil 时跳过「类型信息读取面」的检查——该面是 #470 起新增的 additive
+	// 面，载体尚未提供它时不算失败（不把新面缺失误判成收编契约破坏）。
+	// 提供时必须与 panic 值的 %T **逐字一致**，且穿透 %w 包装保持一致。
+	ValueType func(err error) string
 }
 
 // Run 对 c 声明的每条捕获路径与直接构造路径执行全套契约检查。失败信息
@@ -151,6 +158,35 @@ func runCaptureChecks(t *testing.T, c Checks, cp Capture) {
 			t.Fatalf("%s: errors.As 无法穿透双层 %%w 包装", label)
 		}
 	})
+
+	// 类型信息读取面（#470 起的新增 additive 面）：载体提供 ValueType
+	// 闭包时，类型名必须与 panic 值的 %T 逐字一致，且穿透 %w 包装保持一致。
+	//
+	// 为什么要有这条：类型信息若只存在于 Error() 文本里，调用方就得正则啃
+	// 文案才能按类型判定；而兼容载体的文本里连类型段都没有——类型信息对
+	// 调用方彻底失焦。本面把它变成可编程读取的 API。
+	if c.ValueType != nil {
+		t.Run("value_type_readable", func(t *testing.T) {
+			const value = "panictest: type"
+			err := mustCapture(t, label, cp, value)
+			want := fmt.Sprintf("%T", value)
+			if got := safeValueType(t, label, c, err); got != want {
+				t.Fatalf("%s: ValueType() = %q, want %q", label, got, want)
+			}
+			// 带类型的 panic 值：类型名必须是那个具体类型（不是 error 接口）。
+			typed := &typedSentinel{code: "t1"}
+			errTyped := mustCapture(t, label, cp, typed)
+			gotTyped := safeValueType(t, label, c, errTyped)
+			if wantTyped := fmt.Sprintf("%T", typed); gotTyped != wantTyped {
+				t.Fatalf("%s: ValueType() = %q, want %q", label, gotTyped, wantTyped)
+			}
+			// 穿透 %w 包装后仍可读（读取面不许因包装失效）。
+			wrapped := fmt.Errorf("panictest: outer: %w", err)
+			if got := safeValueType(t, label, c, wrapped); got != want {
+				t.Fatalf("%s: %%w 包装后 ValueType() = %q, want %q", label, got, want)
+			}
+		})
+	}
 
 	// 栈：非空且是 debug.Stack 形态（"goroutine " 头）。
 	t.Run("stack_non_empty", func(t *testing.T) {
@@ -348,6 +384,16 @@ func safeStack(t *testing.T, label string, c Checks, err error) (stack string) {
 		}
 	}()
 	return c.Stack(err)
+}
+
+func safeValueType(t *testing.T, label string, c Checks, err error) (typeName string) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("%s: Checks.ValueType 二次 panic: %v", label, r)
+		}
+	}()
+	return c.ValueType(err)
 }
 
 func safeAs(t *testing.T, label string, c Checks, err error) (ok bool) {

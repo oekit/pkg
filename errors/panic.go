@@ -39,6 +39,20 @@ func (e *PanicError) Error() string {
 	return fmt.Sprintf("panic: %T: %v", e.Value, e.Value)
 }
 
+// ValueType 返回 panic 值的类型名（%T 口径）——类型信息的**程序化读取面**。
+//
+// 为什么要有它（#470）：Error() 文本里恒带类型信息（"panic: %T: %v"），但
+// 文本不是接口——调用方要按类型做判定（分类、告警路由、序列化）就只能正则
+// 啃文案；兼容载体（concurrency/async）那边连文本里的类型段都没有，类型信息
+// 对调用方彻底失焦。本方法把同一条 %T 规则提成 API：类型信息恒在场、可编程
+// 读取，且与 Error() 文本里的类型段**逐字一致**（规则单源，测试钉住）。
+//
+// 口径：%T——与 Error() 里的 %T 是同一条规则（改口径必须同时改两处）。
+// panic 值为 nil 时返回 "<nil>"（与 fmt 的 %T 口径一致）。
+func (e *PanicError) ValueType() string {
+	return fmt.Sprintf("%T", e.Value)
+}
+
 // Unwrap 返回 panic 值中的 error（panic 值不是 error 时返回 nil）。
 // 这是「error 身份不丢」的机制所在：errors.Is / errors.As 穿透 PanicError
 // 直达业务侧 panic 出去的原始错误。
