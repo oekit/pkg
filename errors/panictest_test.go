@@ -53,5 +53,14 @@ func TestPanicErrorConformance(t *testing.T) {
 		},
 		// 规范载体的附加承诺：Error() 文本含 panic 值类型（%T）。
 		TextIncludesType: true,
+		// 类型信息读取面（#470）：规范载体提供 ValueType()——类型名可编程读取，
+		// 且与 Error() 文本里的类型段同口径（%T）。
+		ValueType: func(err error) string {
+			var pe *pkgerrors.PanicError
+			if stderrors.As(err, &pe) {
+				return pe.ValueType()
+			}
+			return ""
+		},
 	})
 }
