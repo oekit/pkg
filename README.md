@@ -1,6 +1,6 @@
 # pkg
 
-> 微工具集 39 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub——besteffort（v0.68.0 起
+> 微工具集 40 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub/envx——envx（v0.76.0 起新增）：K=V 环境变量清单纪律单源（逐条 K=V 形态校验 / 键冲突即拒不静默覆盖 / 确定性排序 / 错误文案只报键与序号不携值，pkg#722 收编件）；besteffort（v0.68.0 起新增）：弃子限时执行原语 Do——到点返回真实超时、fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编）
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
 > 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
@@ -13,7 +13,7 @@ go get github.com/oekit/pkg@v0.76.0
 
 ## 这个仓库做什么
 
-`pkg` 是 oekit 的**基础工具集**：38 个经过生产验证的小工具包合成一个 module，
+`pkg` 是 oekit 的**基础工具集**：40 个小工具包合成一个 module，
 覆盖错误处理、字符串/切片/类型转换、泛型容器、时间与 cron、JSON 修复、
 HTTP JSON 调用、分页、glob 匹配、进程内缓存、零拷贝缓冲 IO、GC 友好只读字典、
 CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（uidgen/validator）已拆分至 [authx](https://github.com/oekit/authx)（原 kitx，2026-11-23 改名）。
@@ -22,7 +22,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 
 - **按包编译**：import 哪个子包用哪个，go.mod 只多一条 require，二进制零冗余
 - **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [authx](https://github.com/oekit/authx)，原 kitx）
-- **生产验证**：全部代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（38/38 包）
+- **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（40/40 包）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
 
 ## 包清单
 
@@ -61,9 +61,12 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 | `webhook` | webhook 签约原语族：「收」（验签——HMAC 多算法多编码 / 时间戳防重放 / 静态令牌 / 回退组合 / per-platform 注册表）与「发」（签名）两侧字段约定单源 + 可选事件信封（类型 + 幂等 ID + 时间戳） |
 | `auditchain` | append-only 审计哈希链的纯计算内核：canonical 字段序单源 + sha256 链 + `Verify` 首断点即停，行源由宿主注入 |
 | `canon` | 策略/配置面规范形指纹原语：canonical → 版本哈希 + facet diff（差异面逐项可比对），schema 升格兜底 |
-| `sse` | SSE 游标回放内核与 net/http 应答器：游标窗口回放 + 「订阅先于回放」按事件 ID 去重 + 心跳注释帧 + 慢消费者断流自愈 |
+| `sse` | SSE 游标回放内核与 net/http 应答器：游标窗口回放 + 「订阅先于回放」按事件 ID 去重 + 心跳注释帧 + 慢消费者断流自愈；**客户端侧对偶**（v0.77.0 起，pkg#751）：`ParseFrame`/`FrameReader` 帧解析（event/id/data 切分、跨 chunk 边界、多行 data、注释行、CRLF/CR/LF 三种行终止符）+ `ClientCursor`/`AheadOf` 游标对偶（消费侧「id <= 游标即跳过」判据，去重状态塌缩成一个整数、**内存有界 O(1)**，替代下游无界 seen 集） |
 | `pii` | PII 价值模式检测与打码：大陆手机号 + 18 位居民身份证（GB/T 2260 省级码白名单 + 出生日期合法 + 顺序码非全零 + MOD 11-2 校验四重校验），键与值走同一条判定面；保守取舍——宁可漏打不可错打 |
 | `subhub` | 快照式订阅表的**唯一实现**（v0.57.0 起随 pii 自 goagent-kernel 上移）：通用并发数据结构，不止 PII 一处用 |
+| `gosafe` | 最小安全 goroutine 运行器：`Go` 把 fn 放进 goroutine，panic 被 recover 并记 `slog.Error`（含 panic 值与完整栈）、不上抛，进程不因后台任务炸掉；出口固定 `slog.Default().Error`（包级 var 陷阱——调用时取、不缓存）；pkg 是零内部依赖底座、不能反向引 concurrency/async 富单源，故自带最小形态（同约束的仓引本包即零新增依赖边） |
+| `besteffort` | 「弃子限时」执行原语（v0.68.0 起，redisx#296 黑洞基准裁决收编）：`Do` 到点返回 `ErrTimeout`（errors.Is 可判、含 op 名）而 fn 在后台 goroutine 继续至自然完成——给「context 感知只是装饰」的调用面（redis 解锁、慢盘 IO）真实墙钟上界；取消与到点**单义可辨**（取消走静默收场、到点才走失败/降级路径）；弃子后 fn 不可回收，调用方须保证底层资源活过弃子窗口 |
+| `envx` | K=V 环境变量清单纪律单源（v0.76.0 起，pkg#722 收编件）：逐条 K=V 形态校验（`CheckKVEntry`/`ValidateKVList`）、键冲突即拒不静默覆盖（`MergeKVNoOverride`）、确定性排序、白名单解析（`ResolveWhitelist`/`ResolveWhitelistFrom`，严格档 `ResolveWhitelistStrict`/`ResolveWhitelistFromStrict`）；类型化取值（`Bool`/`Duration`/`Int`）；错误文案只报键与序号**不携值**（值可能是宿主误放的机密）——此前纪律三件套在下游三个包各写一份（workspace/spec.go、profile/resolve.go、container runner 白名单解析） |
 | `resumable` | 分片上传/断点续传**会话面**原语（v0.44.0 起，#361）：`Manager` 状态机——`Init`（秒传钩子 `DedupResolver`）/`PutChunk`（幂等分片+进度 CAS+写后存活确认）/`Complete`（合并抢占 `ClaimForMerge` 0→1 原子 + 齐全双源对账 + `MergeFunc` 流式交付）/`ListParts`（断点查询 received/missing 双清单对账）/`Abort`（归属校验）/`Sweep`（孤儿清扫）；状态面 `SessionStore`（`MemSessionStore` 内存实现）与存储面 `ChunkStore` 接口化——CAS 进度/合并抢占/断点对账/孤儿清扫四类并发坑单点化（zeus 两仓各手搓一份 700+ 行的同构状态机），业务差异只在去重键与合并落存储 |
 
 ## 快速使用
