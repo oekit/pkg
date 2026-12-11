@@ -4,12 +4,15 @@
 // [ReplaySinceCtx]）是内核导出面，任何传输的响应端都可组合复用；
 // [Responder] 是 net/http 的薄适配（响应头四件套 + 写帧 + 心跳），宿主只
 // 注入取数与广播两处业务差异（[ReplayFunc]/[ReplayFuncCtx] 取游标窗口、
-// [Source] 供实时帧）。stdlib-only（pkg 零第三方依赖红线）。
+// [Source] 供实时帧）。消费侧另有对偶面（[ParseFrame]/[FrameReader] 解析
+// 客户端收到的帧、[ClientCursor]/[AheadOf] 给出去重判据）——服务端与客户端
+// 两侧口径同源。stdlib-only（pkg 零第三方依赖红线）。
 //
 // # 定位与分工
 //
 // 本包是**应答器级**语义（响应头四件套、游标回放窗口、订阅/回放重叠
-// 去重、心跳保活、慢消费者断流自愈），不是 Writer 级原语。oekit 矩阵中
+// 去重、心跳保活、慢消费者断流自愈）+ **客户端侧对偶**（帧解析 + 游标
+// 去重判据），不是 Writer 级原语。oekit 矩阵中
 // hertz/sse 的 Responder 是本包内核的 Hertz 传输薄壳（2026-11-29 治理
 // 收编：构造选项、缺省值与非法值判定单源于本包——Hertz 侧经 [NewResponder]
 // 装配后经 [Responder.Heartbeat]/[Responder.HeartbeatComment] 读回同一份
@@ -41,6 +44,24 @@
 //     自动携带）；缺省视为 0（全量回放）。头在场但不是合法无符号整数
 //     时按 400 拒绝（fail-closed：非法游标多半是客户端 bug，静默按 0
 //     全量回放会放大成一次昂贵的误回放）。
+//
+// # 客户端侧：帧解析与游标对偶
+//
+// 消费端（浏览器 EventSource、Go 客户端库）同样需要一套**单源**判据，
+// 否则每个消费方都要手写一份 bufio 逐行解析 + 「见过的 ID 塞 map」去重
+// ——后者是**无界内存**（长连接下只增不减），且与本包的游标口径各说各话。
+//
+//   - [ParseFrame] / [FrameReader]：把字节流切成帧（event/id/data 三类
+//     字段、注释行、多行 data、三种行终止符 CRLF/CR/LF、跨 chunk 边界）。
+//     [ParseFrame] 逐字节读、**不预读**（同一 reader 上连续调用不丢帧之间
+//     的字节）；[FrameReader] 带缓冲，是长连接的快路径。
+//   - [ClientCursor]：消费侧去重游标，与应答器侧 [Cursor] 对偶——
+//     **ID 严格大于游标才算新事件**，去重状态只有一个最大 ID（O(1) 内存）。
+//   - [AheadOf]：同一判据的纯函数形态（id <= 游标即已消费过，跳过）。
+//
+// 与应答器侧同源的硬约束：事件 ID 从 **1** 起单调递增；ID=0 是「无游标」
+// 哨兵、不是合法事件 ID，消费侧按非法游标跳过（[ClientCursor.Advance]
+// 恒不接受 ID=0）。
 //
 // # 传输无关内核（任何响应端必须遵循的装配纪律）
 //
