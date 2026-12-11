@@ -1,3 +1,9 @@
+## [v0.79.0] — 2026-12-12
+
+- 新增 errors.PanicError.ValueType()——类型信息的程序化读取面（%T 口径，与 Error() 文本类型段同源）；panictest 契约套件加可选钩子 Checks.ValueType（#470）
+
+关联问题单：concurrency#470。
+
 ## [v0.78.0] — 2026-12-11
 
 - feat(slicex): 补集合查找族原语——Contains/IndexOf/Find/Union/Remove/SortedKeys/SortedKeysFunc/FirstDuplicate；First 的 godoc 改写为指向 Find（形参序不改）（#737 #741 #748 #749）
