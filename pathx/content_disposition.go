@@ -35,7 +35,7 @@ func ContentDisposition(kind, filename string) string {
 			break
 		}
 	}
-	disposition := fmt.Sprintf(`%s; filename="%s"`, kind, ascii)
+	disposition := fmt.Sprintf("%s; filename=%q", kind, ascii)
 	if fallback := RFC5987Encode(name); fallback != ascii {
 		disposition += fmt.Sprintf("; filename*=UTF-8''%s", fallback)
 	}
