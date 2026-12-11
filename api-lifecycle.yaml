@@ -87,7 +87,7 @@ packages:
   - pkg: pathx
     level: Stable
     since: v0.61.0
-    reason: 路径判据原语，实测消费方 11 个仓（30 处 import；yi-nology/git-ferry-core 8 处、yi-nology/git-ferry 5 处、oekit/middleware 5 处）；filepath 语义归一后长期未改。
+    reason: 路径判据原语，实测消费方 11 个仓（30 处 import；yi-nology/git-ferry-core 8 处、yi-nology/git-ferry 5 处、oekit/middleware 5 处）；filepath 语义归一后长期未改；v0.77.0 additive 新增 ContentDisposition/RFC5987Encode（响应头 filename 安全构造，收编自 zeus media 实战实现），Stable 承诺不破。
   - pkg: jsonrepair
     level: Stable
     since: v0.61.0
