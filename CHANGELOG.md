@@ -1,3 +1,17 @@
+## [v0.78.0] — 2026-12-11
+
+- feat(slicex): 补集合查找族原语——Contains/IndexOf/Find/Union/Remove/SortedKeys/SortedKeysFunc/FirstDuplicate；First 的 godoc 改写为指向 Find（形参序不改）（#737 #741 #748 #749）
+- feat(convert): 补路径取值族与 float64 档——MapPath/MapPathString/MapPathInt64/MapGetFloat64/OptFloat64；float64 档与既有 AnyToFloat64 逐形态一致（含 string/[]byte）并加漂移守卫测试（#738 #742）
+- feat(envx): 补类型化取值与严格白名单档——Bool/Duration/Int（真值集冻结）+ ResolveWhitelistStrict/ResolveWhitelistFromStrict（additive，不改既有档语义）（#739 #743）
+- feat(encoding): 补流式哈希读面与 base64url 字节入口——HashingReader/NewHashingReader/NewHashingSHA256Reader + Base64URLEncodeBytes/Base64URLDecodeBytes（#740 #744）
+- feat(stringx): 补保尾 rune 截断与身份串判据——TruncTailRunes（零 []rune 分配、不腰斩 UTF-8）+ FirstNonEmpty + CheckLabel/ErrInvalidLabel（文案只报判据不回显原串）（#745 #750）
+- feat(errors): 补多错误递归展平——stdlib 多错误形态（Unwrap() []error）与自家 *MultiError 同级递归展开（深度上界复用 maxFlattenDepth=32），inspect/fromSlice 改用同一展开函数（#746）
+- feat(sse): 补客户端侧对偶——ParseFrame/FrameReader（帧切分：event/id/data、注释行、多行 data、CRLF/CR/LF、跨 chunk 边界）+ ClientCursor/AheadOf（消费侧「id <= 游标即跳过」判据，去重状态 O(1) 有界，替代下游无界 seen 集）（#751）
+- docs(pkg): 统一包计数为 40 合 1，包清单补 envx/besteffort/gosafe 三行，AGENTS.md 清单同步（#747）
+- docs(timex): 补 concurrency/retry.Wait 跨仓对账锚点（两侧互加，写明 d<=0 口径差异与「一侧语义变更须两处同步」）（concurrency#472 跨仓件）
+
+关联问题单：pkg#737、pkg#738、pkg#739、pkg#740、pkg#741、pkg#742、pkg#743、pkg#744、pkg#745、pkg#746、pkg#747、pkg#748、pkg#749、pkg#750、pkg#751。
+
 ## [v0.77.0] — 2026-12-11
 
 - feat(pathx): ContentDisposition/RFC5987Encode——Content-Disposition 响应头 filename 安全构造（RFC 6266 + RFC 5987 ext-value）：控制字符/引号族→下划线防 header 注入、非 ASCII 引号内回退 download + filename* percent 编码（attr-char 白名单，UTF-8 逐字节）；kind 由调用方按业务策略透传（收编自 zeus media 实战实现，mime.FormatMediaType 字符串手术的两形态畸形面已在此钉死）
