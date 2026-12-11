@@ -1,4 +1,4 @@
-## [v0.62.0] — 2026-12-11
+## [v0.77.0] — 2026-12-11
 
 - feat(pathx): ContentDisposition/RFC5987Encode——Content-Disposition 响应头 filename 安全构造（RFC 6266 + RFC 5987 ext-value）：控制字符/引号族→下划线防 header 注入、非 ASCII 引号内回退 download + filename* percent 编码（attr-char 白名单，UTF-8 逐字节）；kind 由调用方按业务策略透传（收编自 zeus media 实战实现，mime.FormatMediaType 字符串手术的两形态畸形面已在此钉死）
 
