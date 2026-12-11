@@ -105,6 +105,13 @@ func Reverse[T any](slice []T) []T {
 
 // First 返回 slice 中第一个满足 fn 的元素。
 // 若无元素满足，返回零值。
+//
+// ⚠️ **裸零值返回是隐性 footgun**：调用方分不开「没找到」与「找到了零值」
+// （对 []string 找不到返回 ""，与「找到了空串」不可分），且参数序倒挂
+// （谓词在前、切片变参在后，与本包 Filter/Map/Partition/GroupBy 的
+// slice-first 相反）。⇒ **新代码用 [Find]**（slice-first + 显式 ok 位，
+// 零值命中与未命中分得开）。
+// 本函数保留是为兼容既有调用方（参数序历史不改）。
 func First[T any](fn func(T) bool, slice ...T) T {
 	for _, v := range slice {
 		if fn(v) {
