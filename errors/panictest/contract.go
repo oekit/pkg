@@ -48,8 +48,12 @@ type Checks struct {
 	As func(err error) bool
 
 	// TextIncludesType 声明 Error() 文本必须包含 panic 值类型（%T）。
-	// 这是 pkg/errors.PanicError 的附加承诺；core/chain 与 concurrency/async
-	// 的兼容载体只承诺包含 panic 值文本，不要求类型。
+	// 这是 pkg/errors.PanicError 的附加承诺；core/chain 的兼容载体只承诺
+	// 包含 panic 值文本，不要求类型。
+	//
+	// concurrency/async 自 v0.49.0 起**也要求类型段**——它的 Error() 文本
+	// 与本单源逐字一致（#470 文案面），已声明此钩子；声明后类型段被改回
+	// %v 即由本套件逐条捕获路径判红。
 	TextIncludesType bool
 
 	// ValueType 从 err（可能被 %w 包装）中取回 panic 值的类型名（%T 口径）。
