@@ -126,8 +126,12 @@ func (h *Hub) Close(_ context.Context) error {
 }
 
 func (h *Hub) unsubscribe(s *subscriber) {
-	s.close()
+	// 关通道必须在 h.mu 临界区内（审计复现的 panic 面）：Emit 持锁对
+	// s.ch 发送（:81），若此处无锁先 close，close 与 send 竞态且时序
+	// 凑上即 send on closed channel 打挂进程。锁序与四条关闭路径统一：
+	// 任何 s.ch 的 close 都在 h.mu 内、任何发送也在 h.mu 内 ⇒ 互斥。
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	s.close()
 	delete(h.subs, s)
 }
