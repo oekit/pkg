@@ -1,3 +1,9 @@
+## [v0.82.0] — 2026-12-13
+
+- slicex 新增确定性优先级排序 Order/TopK（pkg#784，收编 goagent-kernel#664 的 scheduling.Order/TopK）——(优先级降序, key 升序) + 输入重排不影响结果：同优先级内名字层平局裁决、配置重排不换执行次序、零值优先级排最后（漏声明拿最弱档）、TopK n≤0 返回空；泛化唯一处是优先级收 func(T) int，编排侧具名类型留 kernel 做转换
+
+关联问题单：pkg#784。
+
 ## [v0.81.0] — 2026-12-13
 
 - fix(sse): Hub.unsubscribe 持 h.mu 关通道——消 close vs send 竞态与 send on closed channel 进程级 panic（#781，CI DATA RACE + 本地 4 路并发复现实锤）; fix(errors): Append 全路径展平——快路径与 fromSlice 同口径，补完 #746 已发布承诺（Join 展平为叶子、单行 Error()、同输入两路径一致）（#775）; fix(sse): 客户端面四项——godoc 示例不再丢注释同帧事件、id 判据文档如实化、ClientCursor 补并发注记、readLine 加 1 MiB 上限与 ErrLineTooLong 哨兵（#777）; fix(stringx,envx): CheckLabel 错误文案带判据（包装不替换哨兵）+ ResolveWhitelistStrict 裸键条目过键名形态校验（#778）
