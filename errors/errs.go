@@ -152,6 +152,11 @@ func fromSlice(errors []error) error {
 // Append 将两个错误合并为一个。
 // 任一为 nil 时返回另一个；都非 nil 时返回聚合后的 MultiError。
 // 优化了常见的"反复 Append 到左侧"模式（copy-on-write）。
+//
+// 展平口径与 fromSlice 单源（pkg#775）：stdlib errors.Join 等实现
+// Unwrap() []error 的形态与 *MultiError 同级**递归**展平为叶子——
+// 两条快路径也不例外，「何时展平」只取决于入参内容，不再取决于
+// 入参类型组合或 copyNeeded 的调用历史（#746 承诺在全路径兑现）。
 func Append(left error, right error) error {
 	switch {
 	case left == nil:
@@ -167,10 +172,19 @@ func Append(left error, right error) error {
 			// 并发方对同一 *MultiError 的第二次 COW，挡不住并发 fromSlice /
 			// Errors() 经其它共享同一数组的 MultiError 读到半写状态。
 			// slices.Clone 保证本路径每次写新数组，COW 语义名副其实。
-			errs := append(slices.Clone(l.errors), right)
+			//
+			// pkg#775：right 仍可能是 stdlib 多错误形态——先过 flattenErrors
+			// 与 fromSlice 同口径展平再并入（flattenErrors 恒返回新切片，写入
+			// 只落在 Clone 出的新数组上，COW / 并发读者语义不变）。left 由本包
+			// 构造路径（fromSlice / 快路径①②）产出、恒为已展平形态，故本路径
+			// 无需重走 left——该归纳不变式与 fromSlice 重展一遍结果相同。
+			errs := append(slices.Clone(l.errors), flattenErrors(right, 0)...)
 			return &MultiError{errors: errs}
 		} else if !ok {
-			return &MultiError{errors: []error{left, right}}
+			// 快路径①：左右都非 *MultiError，但仍可能实现 Unwrap() []error
+			// （stdlib Join）——直接转 fromSlice，展平判据单源（pkg#775，
+			// 此前原样塞入导致 Errors() 少计、Error() 残留裸换行）。
+			return fromSlice([]error{left, right})
 		}
 	}
 
