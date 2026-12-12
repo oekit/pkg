@@ -2,6 +2,7 @@ package stringx
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -96,6 +97,55 @@ func TestCheckLabel(t *testing.T) {
 		}
 		if !errors.Is(err, ErrInvalidLabel) {
 			t.Fatalf("CheckLabel(%q) 错误未包装 ErrInvalidLabel: %v", s, err)
+		}
+	}
+}
+
+// 判据文案可区分（#778 P2-4）：不同判据的错误文本必须不同——修复前
+// 四类非法输入文案 100% 相同（恒为哨兵原文），无法区分是哪一条不过。
+// 同时钉住两条兼容承诺：errors.Is(ErrInvalidLabel) 恒成立（包装不替换
+// 哨兵）、文案不回显输入本身。
+func TestCheckLabel_判据文案可区分(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		wantSub string // 文案必须携带的判据名
+	}{
+		{"空串", "", "空串"},
+		{"首部空白", " svc", "首尾空白"},
+		{"尾部空白", "svc ", "首尾空白"},
+		{"换行", "svc\n", "含换行/NUL"},
+		{"NUL", "a\x00b", "含换行/NUL"},
+	}
+	byCriterion := map[string]string{} // 判据名 → 错误文案
+	for _, tc := range cases {
+		err := CheckLabel(tc.in)
+		if err == nil {
+			t.Fatalf("CheckLabel(%q) 未报错（应非法）", tc.in)
+		}
+		if !errors.Is(err, ErrInvalidLabel) {
+			t.Fatalf("CheckLabel(%q) 错误未包装 ErrInvalidLabel: %v", tc.in, err)
+		}
+		if !strings.Contains(err.Error(), tc.wantSub) {
+			t.Fatalf("CheckLabel(%q) 文案 %q 未携带判据 %q", tc.in, err.Error(), tc.wantSub)
+		}
+		if tc.in != "" && strings.Contains(err.Error(), tc.in) {
+			t.Fatalf("错误文案回显了输入本身: %q", err.Error())
+		}
+		byCriterion[tc.wantSub] = err.Error()
+	}
+	// 三条判据的文案两两不同（对照 issue：四类输入文案 100% 相同是缺陷）。
+	if len(byCriterion) != 3 {
+		t.Fatalf("判据文案未区分（应恰好 3 条）：%+v", byCriterion)
+	}
+	seen := map[string]bool{}
+	for criterion, msg := range byCriterion {
+		if seen[msg] {
+			t.Fatalf("判据 %q 与另一条判据文案相同：%q", criterion, msg)
+		}
+		seen[msg] = true
+		if !strings.HasPrefix(msg, ErrInvalidLabel.Error()+"：") {
+			t.Fatalf("文案未以哨兵原文开头（errors.Is 兼容的根源）：%q", msg)
 		}
 	}
 }

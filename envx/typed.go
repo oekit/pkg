@@ -104,11 +104,14 @@ func Int(name string, def int) (int, error) {
 // ===== 白名单透传校验（#743）=====
 
 // ResolveWhitelistStrict 是 [ResolveWhitelist] 的**严格档**：白名单条目
-// 含 "=" 时视为已具形的 K=V 并**逐条过 CheckKVEntry 校验**——
-// 空键（"=value"）、带首尾空白的键（" KEY =value"）原样透传是
-// 白名单面的后门：容器/子进程拿到的环境变量表里出现空键，
-// 宿主侧的键归一/脱敏/审计三面全部对不上（键为空 ⇒ 脱敏跳过、
-// 审计无键可记、冲突检测无从比对）。
+// 含 "=" 时视为已具形的 K=V 并**逐条过 CheckKVEntry 校验**；**裸键条目**
+// （不含 "="，按名从宿主环境取值的那种）也过**同一套键名形态校验**
+// （空键 / 首尾空白键拒绝，判据与 K=V 条目的键侧单源于 checkKeyShape）——
+// 否则 host 环境表里的畸形键（""、" KEY"）会经裸键条目原样中转进
+// 子进程环境表，正是本档要堵的后门。空键（"=value"）、带首尾空白的键
+// （" KEY =value"）原样透传是白名单面的后门：容器/子进程拿到的环境变量
+// 表里出现空键，宿主侧的键归一/脱敏/审计三面全部对不上（键为空 ⇒ 脱敏
+// 跳过、审计无键可记、冲突检测无从比对）。
 //
 // 非严格档 [ResolveWhitelist] 保留原样（透传不校验）——存量调用方
 // 的行为不变；**新代码用本函数**。
@@ -118,6 +121,9 @@ func Int(name string, def int) (int, error) {
 //
 // 值含 "=" 是合法的（"K=a=b" 的值是 "a=b"）——[CheckKVEntry] 按首个
 // "=" 切分，值部分不解释。
+//
+// 形态合法的输入输出与宽松档逐位一致（严格档只**加堵**畸形形态，
+// 不改合法路径）。
 func ResolveWhitelistStrict(entries []string) ([]string, error) {
 	return ResolveWhitelistFromStrict(os.Environ(), entries)
 }
@@ -140,6 +146,11 @@ func ResolveWhitelistFromStrict(environ, entries []string) ([]string, error) {
 			}
 			out = append(out, entry)
 			continue
+		}
+		// 裸键条目：同判据过键名形态校验（空键 / 首尾空白拒绝）——
+		// 否则畸形键经宿主查表原样中转，严格档被裸键形态绕开。
+		if !checkKeyShape(entry) {
+			return nil, fmt.Errorf("%w（whitelist: 第 %d 条）", ErrInvalidEntry, i+1)
 		}
 		if v, ok := host[entry]; ok {
 			out = append(out, entry+"="+v)

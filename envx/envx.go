@@ -28,10 +28,17 @@ var (
 // 返回键与合法性；值不解释（可能是宿主误放的机密，不进日志）。
 func CheckKVEntry(kv string) (key string, ok bool) {
 	k, _, found := strings.Cut(kv, "=")
-	if !found || strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
+	if !found || !checkKeyShape(k) {
 		return "", false
 	}
 	return k, true
+}
+
+// checkKeyShape 判键名形态合法：非空且无首尾空白。K=V 条目的键侧
+// （[CheckKVEntry]）与白名单严格档的**裸键条目**（[ResolveWhitelistFromStrict]）
+// 共用本判据——两个入口不得各说各话，否则严格档会被裸键形态绕开。
+func checkKeyShape(k string) bool {
+	return strings.TrimSpace(k) != "" && k == strings.TrimSpace(k)
 }
 
 // ValidateKVList 逐条校验 entries：每条合法 K=V 且键不重复。
