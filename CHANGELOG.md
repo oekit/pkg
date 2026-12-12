@@ -1,3 +1,7 @@
+## [v0.81.0] — 2026-12-13
+
+- fix(sse): Hub.unsubscribe 持 h.mu 关通道——消 close vs send 竞态与 send on closed channel 进程级 panic（#781，CI DATA RACE + 本地 4 路并发复现实锤）; fix(errors): Append 全路径展平——快路径与 fromSlice 同口径，补完 #746 已发布承诺（Join 展平为叶子、单行 Error()、同输入两路径一致）（#775）; fix(sse): 客户端面四项——godoc 示例不再丢注释同帧事件、id 判据文档如实化、ClientCursor 补并发注记、readLine 加 1 MiB 上限与 ErrLineTooLong 哨兵（#777）; fix(stringx,envx): CheckLabel 错误文案带判据（包装不替换哨兵）+ ResolveWhitelistStrict 裸键条目过键名形态校验（#778）
+
 ## [v0.80.1] — 2026-12-12
 
 - 修正 seqgate 语义（v0.80.0 随收编件带入的缺陷，按 yi-nology/goagent-kernel#724 P0 修正）：① 回滚不再清掉 `Seed` 建立的已落库地板（此前陈旧慢写畅通无阻＝恢复点静默回退）；② 新增 `Commit` 作为「已落库」的唯一出口，成功序号不再永留在在途集（此前长 run 下无界增长）；另补 `Committed(key)` / `Pending(key)` 两个观测面
