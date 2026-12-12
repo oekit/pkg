@@ -3,6 +3,7 @@ package sse
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -10,12 +11,20 @@ import (
 
 // Frame 是客户端侧解析出的一帧 SSE 消息——应答器侧 [Event] 的消费侧对偶。
 //
-// 字段取值口径（WHATWG SSE 规范）：
+// 字段取值口径（规范层与本库层分层如下，**不要混为一谈**）：
 //
-//   - ID/HasID：id: 帧的游标值。HasID 为 false 表示本帧没有 id: 帧
-//     （ID 无意义，取零值）。id: 的值必须是十进制无符号整数才算合法游标；
-//     非法值（空串/非数字/溢出/含 NUL）按规范**整字段忽略**——不推进游标、
-//     不报错（流里一个畸形字段不该掐断整条连接）。
+//   - ID/HasID：id: 帧的游标值。HasID 为 false 表示本帧没有**可用的**
+//     id: 帧（ID 无意义，取零值）。判据分两层：
+//     · 规范层（WHATWG SSE）：只规定「id 值**含 U+0000 则整字段忽略**」
+//     ——规范**不要求 id 是数字**；
+//     · 本库层（自家口径，**不是**规范要求）：id 还必须能解析成十进制无
+//     符号整数，否则同样整字段忽略（空串/UUID 等非数字/溢出）——不推进
+//     游标、不报错（流里一个畸形字段不该掐断整条连接）。
+//     由此的如实声明：面对用 UUID 等**非数字 id** 的服务端，本库解析出的
+//     帧 HasID 恒为 false ⇒ [ClientCursor] 无游标可比，「按 id 去重」对
+//     这类服务端退化为**全收**（方向安全：宁可重复消费、不静默丢事件）。
+//     空 id: 帧（WHATWG 会把 last event id 重置为空串）本库**不支持该
+//     重置语义**——按本库口径判非法游标、整字段忽略，游标不动。
 //   - Type：event: 帧的事件类型；空表示本帧没有 event: 帧（消费方按规范
 //     视作 "message"）。
 //   - HasData/Data：data: 帧的内容，多行 data 按 "\n" 连接（末尾换行已去）。
@@ -28,7 +37,8 @@ import (
 // 显式 id: 0 会被解析成 HasID=true 且 ID=0——但 0 是「无游标」哨兵、不是
 // 合法事件 ID（#564），消费侧按非法游标跳过（见 [ClientCursor.Advance]）。
 type Frame struct {
-	// ID 是 id: 帧的游标值（十进制无符号）。仅当 HasID 为 true 时有意义。
+	// ID 是 id: 帧的游标值（十进制无符号——**本库口径**，非 WHATWG 要求）。
+	// 仅当 HasID 为 true 时有意义。
 	ID uint64
 	// HasID 标记本帧是否带 id: 帧。
 	HasID bool
@@ -44,7 +54,8 @@ type Frame struct {
 
 // FrameReader 客户端侧帧读取器：持有读缓冲，跨帧连续读取不丢字节。
 //
-// 用法：
+// 用法（消费端骨架——注释只透传观测、**绝不 continue 丢帧**：注释与
+// data 同块是规范合法形态，按注释跳过会把同帧的事件一起丢掉）：
 //
 //	fr := sse.NewFrameReader(resp.Body)
 //	cursor := sse.NewClientCursor(lastEventID)
@@ -57,13 +68,19 @@ type Frame struct {
 //	        return err
 //	    }
 //	    if f.Comment != "" {
-//	        continue // 心跳注释帧
+//	        observe(f.Comment) // 心跳注释帧：透传观测，不跳过同帧的 data
+//	    }
+//	    if !f.HasData {
+//	        continue // 无 data 帧（id-only / event-only / 纯注释）：按规范不派发事件
 //	    }
 //	    if !cursor.Advance(f) {
 //	        continue // 已在游标之内 ⇒ 跳过
 //	    }
 //	    handle(f)
 //	}
+//
+// 单行长度有固定上限（1 MiB）：超限 [ReadFrame]/[ParseFrame] 返回
+// [ErrLineTooLong]，网络直连的解析面不接受无界行长导致的无界内存。
 type FrameReader struct {
 	src byteSource
 }
@@ -146,11 +163,13 @@ func parseFrame(src byteSource) (Frame, error) {
 				dataLines = append(dataLines, value)
 			case "id":
 				if strings.ContainsRune(value, 0) {
-					break // 含 NUL：按规范整字段忽略
+					break // 含 U+0000：WHATWG 规范规定的整字段忽略
 				}
 				id, perr := strconv.ParseUint(value, 10, 64)
 				if perr != nil {
-					break // 非法游标：整字段忽略（不报错、不推进游标）
+					// 本库口径（非规范要求）：非十进制无符号——空串/UUID 等
+					// 非数字/溢出，整字段忽略（不报错、不推进游标）。
+					break
 				}
 				frame.ID, frame.HasID = id, true
 			default:
@@ -160,11 +179,27 @@ func parseFrame(src byteSource) (Frame, error) {
 	}
 }
 
+// maxLineLen 单行字节上限：1 MiB。
+//
+// 取值理由（按仓规「跨区间取值须声明理由」）：网络直连的解析面读的是
+// **不可信字节流**，行缓冲无上限即可被对端撑爆内存。1 MiB 与仓内既有
+// 行级水位同口径（procx 的 maxLineLen、bufiox 的 tailMaxLineSize 均为
+// 1<<20），SSE 的 id/event/data 单行远低于此——正常流量不感知。
+const maxLineLen = 1 << 20 // 1 MiB
+
+// ErrLineTooLong 单行超过 [maxLineLen]（1 MiB）上限：解析面立即报错
+// 中止，不继续无界缓冲。文案含 "line too long" 语义（便于对端/日志侧
+// 检索），errors.Is 可判。
+var ErrLineTooLong = errors.New("sse: line too long（单行超过 1 MiB 上限，拒绝无界缓冲）")
+
 // readLine 读一行：按 SSE 规范的三种行终止符（CRLF / LF / CR）切分，返回
 // 不含终止符的行内容。
 //
 // 行尾无终止符时（流末尾残行）返回内容与 nil error；下一次调用返回
 // io.EOF。
+//
+// 行长超过 [maxLineLen]（1 MiB）时返回 [ErrLineTooLong]（缓冲在上限处
+// 停止增长，不随对端输入无界扩张）。
 func readLine(src byteSource) (string, error) {
 	var buf []byte
 	for {
@@ -189,6 +224,9 @@ func readLine(src byteSource) (string, error) {
 			}
 			return string(buf), nil
 		default:
+			if len(buf) >= maxLineLen {
+				return "", fmt.Errorf("%w（上限 %d 字节）", ErrLineTooLong, maxLineLen)
+			}
 			buf = append(buf, c)
 		}
 	}
@@ -249,6 +287,11 @@ func (s *singleByteReader) UnreadByte() error {
 // 消费侧去重的常见写法是「见过的 ID 塞进 map」——那是无界内存（长连接下
 // 只增不减）。本类型把同一判据塌缩成一次整数比较，**内存有界 O(1)**：
 // 去重状态只有一个最大 ID。
+//
+// ClientCursor 不是并发安全的：每个消费端持有自己的副本，只在消费端单
+// goroutine 内推进（与应答器侧 [Cursor] 同口径——那边也明写「不是并发
+// 安全的」）。并发 Advance 与读 [ClientCursor.Last] 无同步，在 -race 下
+// 判红。
 type ClientCursor struct {
 	last uint64
 }

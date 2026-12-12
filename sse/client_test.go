@@ -328,6 +328,137 @@ func TestAheadOf(t *testing.T) {
 	}
 }
 
+// ===== #777 客户端面四项 =====
+
+// godoc 示例模式消费「注释 + 数据同帧」的合法帧：注释只透传观测、
+// **不 continue 丢帧** ⇒ handled≥1（#777 P2-1：旧示例按 Comment continue，
+// 会把同帧的事件一起静默丢掉——raw ": ping\nid: 3\ndata: payload\n\n"
+// 在旧示例下 handled=0）。
+func TestFrameReader_Godoc示例不丢注释同帧事件(t *testing.T) {
+	raw := ": ping\nid: 3\ndata: payload\n\n"
+	fr := NewFrameReader(strings.NewReader(raw))
+	cursor := NewClientCursor(0)
+
+	var observed []string
+	handled := 0
+	for {
+		// ↓ 与 FrameReader godoc 用法骨架逐行同构（本测试钉住示例本身）
+		f, err := fr.ReadFrame()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("ReadFrame 报错：%v", err)
+		}
+		if f.Comment != "" {
+			observed = append(observed, f.Comment) // 心跳注释帧：透传观测，不跳过同帧的 data
+		}
+		if !f.HasData {
+			continue // 无 data 帧：按规范不派发事件
+		}
+		if !cursor.Advance(f) {
+			continue // 已在游标之内 ⇒ 跳过
+		}
+		handled++
+	}
+	if handled < 1 {
+		t.Fatalf("按 godoc 示例模式丢了事件：handled=%d（注释+数据同帧不丢）", handled)
+	}
+	if len(observed) != 1 || observed[0] != "ping" {
+		t.Fatalf("注释未透传观测：%v", observed)
+	}
+	if cursor.Last() != 3 {
+		t.Fatalf("游标未推进到 3：%d", cursor.Last())
+	}
+}
+
+// godoc 示例模式的另一半：id-only / event-only 块**按规范不派发事件**
+// （旧示例缺 HasData 检查，id-only 会被当事件 handle 出去）。
+func TestFrameReader_Godoc示例不派发无data帧(t *testing.T) {
+	raw := "id: 4\nevent: tick\n\n"
+	fr := NewFrameReader(strings.NewReader(raw))
+	cursor := NewClientCursor(0)
+
+	handled := 0
+	for {
+		f, err := fr.ReadFrame()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("ReadFrame 报错：%v", err)
+		}
+		if !f.HasData {
+			continue
+		}
+		if !cursor.Advance(f) {
+			continue
+		}
+		handled++
+	}
+	if handled != 0 {
+		t.Fatalf("id-only/event-only 块不应派发事件：handled=%d", handled)
+	}
+}
+
+// UUID（非数字）id 的事实断言（#777 P2-2）：本库口径整字段忽略 ⇒
+// HasID=false；消费侧游标不动、去重退化为全收。**行为不改**，本测试
+// 只把现状钉住（文档已如实声明该口径不是 WHATWG 规范要求）。
+func TestParseFrame_UUIDid_游标不动(t *testing.T) {
+	const uuid = "550e8400-e29b-41d4-a716-446655440000"
+	f, err := ParseFrame(strings.NewReader("id: " + uuid + "\ndata: x\n\n"))
+	if err != nil {
+		t.Fatalf("ParseFrame 报错：%v", err)
+	}
+	if f.HasID || f.ID != 0 {
+		t.Fatalf("UUID id 应按本库口径整字段忽略：HasID=%v ID=%d", f.HasID, f.ID)
+	}
+	if f.Data != "x" || !f.HasData {
+		t.Fatalf("同帧 data 不受影响：%+v", f)
+	}
+
+	c := NewClientCursor(7)
+	if !c.Advance(f) {
+		t.Fatal("HasID=false 的帧无法按游标去重，应全收（方向安全：宁可重复消费）")
+	}
+	if c.Last() != 7 {
+		t.Fatalf("非数字 id 不得推进游标：got %d want 7", c.Last())
+	}
+}
+
+// readLine 行长上限（#777 O-5）：超过 1 MiB 报 ErrLineTooLong（文案含
+// "line too long"），缓冲路径与逐字节路径同判；正好到上限的行不报错。
+func TestReadLine_超限报错(t *testing.T) {
+	const prefix = "data: "
+	over := prefix + strings.Repeat("a", maxLineLen-len(prefix)+1) // 行长 = 上限 + 1
+	exact := prefix + strings.Repeat("a", maxLineLen-len(prefix))  // 行长 = 上限
+
+	// 缓冲读路径（FrameReader）。
+	fr := NewFrameReader(strings.NewReader(over + "\n\n"))
+	_, err := fr.ReadFrame()
+	if !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("缓冲读超限应报 ErrLineTooLong，实际 %v", err)
+	}
+	if !strings.Contains(err.Error(), "line too long") {
+		t.Fatalf("错误文案缺 line too long 语义：%q", err.Error())
+	}
+
+	// 逐字节路径（ParseFrame）同判。
+	_, err = ParseFrame(strings.NewReader(over + "\n\n"))
+	if !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("逐字节读超限应报 ErrLineTooLong，实际 %v", err)
+	}
+
+	// 边界：行长正好等于上限不报错（上限是 maxLineLen 字节，不是 maxLineLen-1）。
+	f, err := ParseFrame(strings.NewReader(exact + "\n\n"))
+	if err != nil {
+		t.Fatalf("行长正好到上限不应报错：%v", err)
+	}
+	if !f.HasData || len(f.Data) != maxLineLen-len(prefix) {
+		t.Fatalf("边界行解析不符：HasData=%v len=%d", f.HasData, len(f.Data))
+	}
+}
+
 func TestParseFrame_构造期failFast(t *testing.T) {
 	assertPanic(t, "ParseFrame(nil)", func() { _, _ = ParseFrame(nil) })
 	assertPanic(t, "NewFrameReader(nil)", func() { _ = NewFrameReader(nil) })

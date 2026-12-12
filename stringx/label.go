@@ -2,6 +2,7 @@ package stringx
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -55,7 +56,9 @@ func TruncTailRunes(s string, n int) (string, bool) {
 // ErrInvalidLabel 身份串判据不通过（空串 / 含首尾空白 / 含换行或 NUL）。
 //
 // 哨兵化：调用方要 errors.Is 判定「这串不是合法身份串」时，
-// 不必解析错误文案。
+// 不必解析错误文案。[CheckLabel] 的返回值**包装**本哨兵（%w，不替换），
+// 因此 errors.Is 判定恒成立；文案在哨兵之后追加**不过的判据名**，
+// 不同判据的错误文本可区分（见 [CheckLabel]）。
 var ErrInvalidLabel = errors.New("stringx: 身份串不合法")
 
 // FirstNonEmpty 返回 vals 中第一个非空串；全为空（或 vals 为空）时返回 ""。
@@ -77,25 +80,30 @@ func FirstNonEmpty(vals ...string) string {
 // CheckLabel 校验 s 是合法身份串（label / 标识串）：
 //
 //   - 非空；
-//   - 无**首尾空白**；
-//   - 不含换行（LF / CR）与 NUL。
+//   - 不含换行（LF / CR）与 NUL；
+//   - 无**首尾空白**。
 //
 // 判据为什么是这三条：身份串进日志行、文件名、配置键、指标标签——
 // 首尾空白让同一身份在不同面被读成不同的串（"svc " vs "svc"），
 // 换行/NUL 让身份串**劈开承载结构**（日志行注入、文件名截断、
 // 标签值畸形）⇒ 都是「看起来是数据、实际是结构」的那类字符。
 //
-// 错误包装 [ErrInvalidLabel]，文案只报**哪一条判据**不过，不回显 s
-// 本身（s 可能是用户标识）。
+// 错误**包装** [ErrInvalidLabel]（%w，哨兵不被替换——errors.Is 判定恒
+// 成立），文案在哨兵之后追加**不过的判据名**（"空串" / "含换行/NUL" /
+// "首尾空白"），不同判据的错误文本可区分；判据按上面列出的顺序取**首个
+// 命中**归因（换行/NUL 先于首尾空白——"svc\n" 两条都不过，报更危险的
+// 结构破坏字符那条）。文案不回显 s 本身（s 可能是用户标识）。
+//
+// 合法/非法的**判定结论**与只看三条判据的旧实现完全一致：本函数只修
+// 「文案不带判据、四类输入 100% 同文」的归因失真。
 func CheckLabel(s string) error {
-	if s == "" {
-		return ErrInvalidLabel
-	}
-	if strings.TrimSpace(s) != s {
-		return ErrInvalidLabel
-	}
-	if strings.ContainsAny(s, "\n\r\x00") {
-		return ErrInvalidLabel
+	switch {
+	case s == "":
+		return fmt.Errorf("%w：空串", ErrInvalidLabel)
+	case strings.ContainsAny(s, "\n\r\x00"):
+		return fmt.Errorf("%w：含换行/NUL", ErrInvalidLabel)
+	case strings.TrimSpace(s) != s:
+		return fmt.Errorf("%w：首尾空白", ErrInvalidLabel)
 	}
 	return nil
 }

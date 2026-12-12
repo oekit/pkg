@@ -224,3 +224,59 @@ func TestResolveWhitelistFromStrict_ErrorDoesNotLeakValue(t *testing.T) {
 		t.Fatalf("错误文案携带了值: %q", err.Error())
 	}
 }
+
+// 裸键条目也过键名形态校验（#778 P2-5 反向测试）：issue 复现里
+// host 的畸形键（"=v"、" KEY=x"）经裸键条目（""、" KEY"）原样中转进
+// 输出——空键/首尾空白键正是严格档要堵的后门，两条入口必须同判据。
+func TestResolveWhitelistFromStrict_裸键形态校验(t *testing.T) {
+	// issue 复现现场：宿主环境表带畸形键。
+	environ := []string{"=v", " KEY=x", "HOST_VAR=host-value"}
+	bad := [][]string{
+		{"", " KEY"},     // issue 复现原样：两条裸键畸形条目
+		{""},             // 空裸键（哪怕宿主没有这个名字也要拒）
+		{" KEY"},         // 首尾空白裸键（前导）
+		{"KEY "},         // 首尾空白裸键（尾随）
+		{"=v"},           // K=V 空键
+		{" KEY=x"},       // K=V 首尾空白键
+		{"=v", " KEY=x"}, // issue 点名的 K=V 两条
+	}
+	for _, entries := range bad {
+		got, err := ResolveWhitelistFromStrict(environ, entries)
+		if err == nil {
+			t.Fatalf("条目 %q 应被拒，得到 %v", entries, got)
+		}
+		if !errors.Is(err, ErrInvalidEntry) {
+			t.Fatalf("条目 %q 错误未包装 ErrInvalidEntry: %v", entries, err)
+		}
+	}
+}
+
+// 合法输入回归：严格档只加堵畸形形态，合法路径输出与宽松档逐位一致
+// （additive 承诺：不改任何既有合法行为）。
+func TestResolveWhitelistFromStrict_合法输入与宽松档逐位一致(t *testing.T) {
+	environ := []string{"HOST_VAR=host-value", "OTHER=x", "EMPTY="}
+	entries := []string{"A=1", "K=a=b", "HOST_VAR", "MISSING", "OTHER", "EMPTY"}
+
+	strict, err := ResolveWhitelistFromStrict(environ, entries)
+	if err != nil {
+		t.Fatalf("合法输入不应报错: %v", err)
+	}
+	lenient := ResolveWhitelistFrom(environ, entries)
+	want := []string{"A=1", "K=a=b", "HOST_VAR=host-value", "OTHER=x", "EMPTY="}
+	if len(strict) != len(want) {
+		t.Fatalf("严格档 got %v, want %v", strict, want)
+	}
+	for i := range want {
+		if strict[i] != want[i] {
+			t.Fatalf("严格档 got %v, want %v", strict, want)
+		}
+	}
+	if len(strict) != len(lenient) {
+		t.Fatalf("严格/宽松不一致：strict=%v lenient=%v", strict, lenient)
+	}
+	for i := range strict {
+		if strict[i] != lenient[i] {
+			t.Fatalf("严格/宽松不一致：strict=%v lenient=%v", strict, lenient)
+		}
+	}
+}
