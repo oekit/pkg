@@ -1,3 +1,9 @@
+## [v0.80.0] — 2026-12-12
+
+- feat(seqgate): 新增按键单调序号闸 + 在途精确回滚原语——收编 goagent-kernel#664 的 checkpoint.SeqGate（机制单源上提，收编只做「编排键 RunID → 键」「快照 → (键, 序号)」的泛化，判定语义逐字不变，既有用例整体随迁）（#766）
+
+关联问题单：pkg#766。
+
 ## [v0.79.0] — 2026-12-12
 
 - 新增 errors.PanicError.ValueType()——类型信息的程序化读取面（%T 口径，与 Error() 文本类型段同源）；panictest 契约套件加可选钩子 Checks.ValueType（#470）
