@@ -7,8 +7,12 @@ import (
 )
 
 // 本文件的用例整体随迁自 goagent-kernel 的 checkpoint 包（kernel#664 C 组，
-// 收编于 2026-12-12）。收编只做**泛化**（编排键 RunID → 键；快照 → (键, 序号)），
-// 判定语义逐字不变 ⇒ 收编方的既有用例即本包的判据本体。
+// 收编于 2026-12-12）。收编只做**泛化**（编排键 RunID → 键；快照 → (键, 序号)）。
+//
+// ⚠️ **判定语义已按 kernel#724（P0）修正**：随迁时逐字照搬的那一版有两个后果
+// ——① 回滚会连已落库地板一起清掉（陈旧慢写畅通无阻＝恢复点静默回退）；
+// ② 已落库的序号永不离场（在途集无界增长）。修正后**地板语义逐条对齐**
+// （下面既有用例的判定结论一条未变），另加 Commit 路径与两处修正的专项用例。
 //
 // 收编方仍保留自己的编排层用例（checkpoint 包的语义用例），那一边守的是
 // 「编排语义不回归」；本边守的是「机制本体不回归」。
@@ -315,6 +319,142 @@ func TestZeroSeqBypassesMonotonic(t *testing.T) {
 	// 零序号仍不参与判定。
 	if err := g.Accept("k", 0); err != nil {
 		t.Fatalf("零序号应直接通过: %v", err)
+	}
+}
+
+// ── kernel#724 的两处修正（专项用例）────────────────────────────────
+
+// TestSeedFloorSurvivesFailedCommit 钉住修正①：Seed 建立的**已落库地板**
+// 不得因一次失败提交的回滚而消失。
+//
+// 缺陷形态（收编时照搬的那一版）：Seed 只写地板、不落在途集里 ⇒
+// Release 在「在途集归空」时把地板一并删掉 ⇒ 重启回灌后的第一次落库抖动
+// 就把闸清零 ⇒ seq=3 的陈旧慢写畅通无阻——恢复点静默回退，正是本闸要防的事。
+func TestSeedFloorSurvivesFailedCommit(t *testing.T) {
+	g := NewGate()
+	const key = "k1"
+
+	g.Seed(key, 5) // 重启回灌：已持久化的基线 = 5
+	if err := g.Accept(key, 6); err != nil {
+		t.Fatalf("Accept(6) 应通过: %v", err)
+	}
+	if !g.Release(key, 6) {
+		t.Fatal("Release(6) 应认领当前最大值")
+	}
+	if got := g.Last(key); got != 5 {
+		t.Fatalf("失败提交回滚后地板应保持已落库的 5，实得 %d——跌到 0 会让陈旧慢写畅通", got)
+	}
+	if got := g.Committed(key); got != 5 {
+		t.Fatalf("已落库地板不得因回滚而消失，实得 %d", got)
+	}
+	// 关键断言：陈旧的 seq=3 必须仍被拒。
+	if err := g.Accept(key, 3); !errors.Is(err, ErrStaleSeq) {
+		t.Fatalf("地板 5 之下的 seq=3 必须仍被拒，实得 %v", err)
+	}
+	// 同序号重试仍应放行——回滚的本职不能被地板保留破坏。
+	if err := g.Accept(key, 6); err != nil {
+		t.Fatalf("seq=6 重试应放行: %v", err)
+	}
+}
+
+// TestCommitLeavesInflightAndAnchorsFloor 钉住修正②：已落库的序号必须能
+// 从在途集摘除（它是「在途」这一定义的出口），且摘除后地板不跌。
+func TestCommitLeavesInflightAndAnchorsFloor(t *testing.T) {
+	g := NewGate()
+	const key = "k1"
+
+	if err := g.Accept(key, 1); err != nil {
+		t.Fatalf("Accept(1) 应通过: %v", err)
+	}
+	if n := g.Pending(key); n != 1 {
+		t.Fatalf("Accept 后在途数应为 1，实得 %d", n)
+	}
+	if !g.Commit(key, 1) {
+		t.Fatal("Commit(1) 应认领在途序号")
+	}
+	if n := g.Pending(key); n != 0 {
+		t.Fatalf("已落库的序号必须离场，在途数应为 0，实得 %d（长 run 下在途集无界增长）", n)
+	}
+	if got := g.Committed(key); got != 1 {
+		t.Fatalf("已落库地板应为 1，实得 %d", got)
+	}
+	if got := g.Last(key); got != 1 {
+		t.Fatalf("Commit 后地板应是已落库的 1，实得 %d", got)
+	}
+	// 已落库的序号不可重写。
+	if err := g.Accept(key, 1); !errors.Is(err, ErrStaleSeq) {
+		t.Fatalf("已落库的 seq=1 必须仍被拒，实得 %v", err)
+	}
+}
+
+// TestReleaseAfterCommitFallsBackToCommittedFloor Commit 之后再失败一次时，
+// 地板必须回落到**已落库地板**，而不是跌到 0。
+func TestReleaseAfterCommitFallsBackToCommittedFloor(t *testing.T) {
+	g := NewGate()
+	const key = "k1"
+
+	if err := g.Accept(key, 1); err != nil {
+		t.Fatalf("Accept(1) 应通过: %v", err)
+	}
+	g.Commit(key, 1) // 1 号已落库
+	if err := g.Accept(key, 2); err != nil {
+		t.Fatalf("Accept(2) 应通过: %v", err)
+	}
+	if !g.Release(key, 2) {
+		t.Fatal("Release(2) 应认领当前最大值")
+	}
+	if got := g.Last(key); got != 1 {
+		t.Fatalf("地板应回落到已落库的 1，实得 %d——跌到 0 会让陈旧慢写畅通", got)
+	}
+	// 2 号可重试（回滚的本职）。
+	if err := g.Accept(key, 2); err != nil {
+		t.Fatalf("seq=2 重试应放行: %v", err)
+	}
+}
+
+// TestCommitUnknownOrRepeatedSeqIsNoop 未在途 / 重复 Commit 必须是 no-op
+// （交还闸不是错误路径，且不得改动任何状态）。
+func TestCommitUnknownOrRepeatedSeqIsNoop(t *testing.T) {
+	g := NewGate()
+	const key = "k1"
+
+	if err := g.Accept(key, 5); err != nil {
+		t.Fatalf("Accept(5) 应通过: %v", err)
+	}
+	if g.Commit(key, 4) {
+		t.Fatal("从未 Accept 的序号不得被 Commit 认领")
+	}
+	if !g.Commit(key, 5) {
+		t.Fatal("在途序号应可 Commit")
+	}
+	if g.Commit(key, 5) {
+		t.Fatal("重复 Commit 应为 no-op")
+	}
+	if got := g.Last(key); got != 5 {
+		t.Fatalf("重复 Commit 后状态不应变，实得 %d", got)
+	}
+	if got := g.Committed(key); got != 5 {
+		t.Fatalf("已落库地板应为 5，实得 %d", got)
+	}
+}
+
+// TestPendingTracksInflight 在途计数必须随 Accept/Commit/Release 精确变化。
+func TestPendingTracksInflight(t *testing.T) {
+	g := NewGate()
+	const key = "k1"
+
+	accept(t, g, key, 1)
+	accept(t, g, key, 2)
+	if n := g.Pending(key); n != 2 {
+		t.Fatalf("在途数应为 2，实得 %d", n)
+	}
+	g.Commit(key, 2)
+	if n := g.Pending(key); n != 1 {
+		t.Fatalf("Commit 后在途数应为 1，实得 %d", n)
+	}
+	g.Release(key, 1)
+	if n := g.Pending(key); n != 0 {
+		t.Fatalf("全部离场后在途数应为 0，实得 %d", n)
 	}
 }
 
