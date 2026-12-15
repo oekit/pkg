@@ -4,7 +4,7 @@ import "testing"
 
 func TestParsePressureCPUNWithoutFull(t *testing.T) {
 	// cpu 只有 some 行：Full 必须为 nil（缺失不伪装零值）。
-	raw := "some avg10=0.00 avg300=1.25 avg_total=123456\n"
+	raw := "some avg10=0.00 avg300=1.25 total=123456\n"
 	p, err := ParsePressure(raw)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -28,6 +28,18 @@ func TestParsePressureWithFull(t *testing.T) {
 	}
 	if p.Full.Avg10 != 3 || p.Full.Avg300 != 0.5 || p.Full.AvgTotal != 42 {
 		t.Fatalf("full mismatch: %+v", *p.Full)
+	}
+}
+
+func TestParsePressureAvgTotalAlias(t *testing.T) {
+	// issue 文案写作 avg_total；兼容两种键名（真实内核对齐 total）。
+	raw := "some avg10=0.00 avg300=1.25 avg_total=123456\n"
+	p, err := ParsePressure(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if p.Some.AvgTotal != 123456 {
+		t.Fatalf("avg_total mismatch: %+v", p.Some)
 	}
 }
 
