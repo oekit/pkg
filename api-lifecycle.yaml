@@ -251,6 +251,10 @@ packages:
     level: Experimental
     since: v0.80.0
     reason: 按键单调序号闸 + 在途精确回滚原语（收编自 yi-nology/goagent-kernel#664 的 checkpoint.SeqGate——机制单源上提；收编只做「编排键 RunID → 键」「快照 → (键, 序号)」的泛化；⚠️ 判定语义**已按 kernel#724（P0）修正**——已落库地板与在途集分作两格（committed/inflight）并新增 Commit 出口（回滚永不跌破已落库地板、成功序号可离场），既有用例整体随迁且**地板语义逐条对齐**，下游改指后编排语义零回归）。消费方为零（kernel 侧改指随本版落地），按「消费方为零一律 Experimental」纪律先不定 Stable 承诺；键口径为字符串（非字符串标识由调用方归一），需要类型化键时再议 additive 扩展。
+  - pkg: procfs
+    level: Experimental
+    since: v0.83.0
+    reason: /proc 读取/解析原语（Linux PSI pressure、进程 stat/status + 跨平台 label k=v / key: value 行解析），v0.83.0 起立包（pkg#795）。新包消费方为零（manage-agent 待接入），接口面尚未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律先不定 Stable 承诺。
 
 # ── symbol 级退役登记（2026-11-28 治理审计）──
 # 与 packages 段的分工：packages 给包定级（level 必填）；symbols 段只登记

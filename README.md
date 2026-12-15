@@ -1,6 +1,6 @@
 # pkg
 
-> 微工具集 41 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub/envx/seqgate——seqgate（v0.80.0 起新增）：按键单调序号闸 + 在途精确回滚——`Gate` 按键独立计数，`Accept` 挡下序号不递增的写入（`ErrStaleSeq` 可 errors.Is 判定），`Commit` 把已落库的序号从在途集摘除并抬成已落库地板（无它则成功序号永不离场、在途集长 run 下无界增长），`Release` 把「已接受但未落库」的序号**精确**回滚使同序号可重试（地板回落到「剩余在途值与已落库地板」的较大者而非清零——清零会让陈旧慢写畅通无阻；已落库地板永不因回滚消失），`Seed` 用已持久化事实重建基线（进程重启后闸是空的，不灌基线等于放弃这道闸）；收编自 goagent-kernel#664 的 checkpoint.SeqGate，判定语义按 kernel#724（P0）修正、既有用例整体随迁且地板语义逐条对齐——envx（v0.76.0 起新增）：K=V 环境变量清单纪律单源（逐条 K=V 形态校验 / 键冲突即拒不静默覆盖 / 确定性排序 / 错误文案只报键与序号不携值，pkg#722 收编件）；besteffort（v0.68.0 起新增）：弃子限时执行原语 Do——到点返回真实超时、fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编）
+> 微工具集 42 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub/envx/seqgate/procfs——procfs（v0.83.0 起新增）：/proc 读取/解析原语——PSI pressure（/proc/pressure/{cpu,memory,io}）与进程 stat/status（/proc/<pid>/{stat,status}）及通用 `label k=v` / `key: value` 行解析；文件缺失（ErrUnsupported）/字段缺行（OK 位）显式表达、绝不伪装零值，Linux 专用读取面 _linux.go 隔离、非 Linux 返回 ErrUnsupported——seqgate（v0.80.0 起新增）：按键单调序号闸 + 在途精确回滚——`Gate` 按键独立计数，`Accept` 挡下序号不递增的写入（`ErrStaleSeq` 可 errors.Is 判定），`Commit` 把已落库的序号从在途集摘除并抬成已落库地板（无它则成功序号永不离场、在途集长 run 下无界增长），`Release` 把「已接受但未落库」的序号**精确**回滚使同序号可重试（地板回落到「剩余在途值与已落库地板」的较大者而非清零——清零会让陈旧慢写畅通无阻；已落库地板永不因回滚消失），`Seed` 用已持久化事实重建基线（进程重启后闸是空的，不灌基线等于放弃这道闸）；收编自 goagent-kernel#664 的 checkpoint.SeqGate，判定语义按 kernel#724（P0）修正、既有用例整体随迁且地板语义逐条对齐——envx（v0.76.0 起新增）：K=V 环境变量清单纪律单源（逐条 K=V 形态校验 / 键冲突即拒不静默覆盖 / 确定性排序 / 错误文案只报键与序号不携值，pkg#722 收编件）；besteffort（v0.68.0 起新增）：弃子限时执行原语 Do——到点返回真实超时、fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编）
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
 > 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
@@ -13,7 +13,7 @@ go get github.com/oekit/pkg@v0.82.0
 
 ## 这个仓库做什么
 
-`pkg` 是 oekit 的**基础工具集**：40 个小工具包合成一个 module，
+`pkg` 是 oekit 的**基础工具集**：42 个小工具包合成一个 module，
 覆盖错误处理、字符串/切片/类型转换、泛型容器、时间与 cron、JSON 修复、
 HTTP JSON 调用、分页、glob 匹配、进程内缓存、零拷贝缓冲 IO、GC 友好只读字典、
 CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（uidgen/validator）已拆分至 [authx](https://github.com/oekit/authx)（原 kitx，2026-11-23 改名）。
@@ -22,7 +22,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 
 - **按包编译**：import 哪个子包用哪个，go.mod 只多一条 require，二进制零冗余
 - **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [authx](https://github.com/oekit/authx)，原 kitx）
-- **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（41/41 包）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
+- **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（42/42 包）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
 
 ## 包清单
 
@@ -32,7 +32,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 | `bloomx` | 本地布隆过滤器：FNV-1a 双哈希、RWMutex 并发安全，缓存穿透防护/去重预检（非法入参归一默认值） |
 | `contextx` | 上下文判据与兜底：`IsCancellation`/`IsCanceled`/`IsTimeout` 分类（只取消 vs 只超时）、`OrBackground` nil 兜底；把请求值交给后台任务且不继承取消/超时用 stdlib `context.WithoutCancel`（原 `ValueOnlyFrom` 已于 v0.70.0 移除） |
 | `stringx` | ID 生成、关键词包含匹配、缩进、英文复数化、`{key}` 模板替换；trie 多模式替换器 `Replacer`（字面量、最长匹配）、`NewMask` 词表遮罩；`Masker` 正则脱敏（v0.16.0 起）——按**形态**分类打码（形态标签进掩码供审计读），保留首尾各 ≤4 字符作定位线索且**不可复原**（保留位封顶、不随长度变化），规则表由调用方完全提供、库不内置任何业务词表；CSV 拆分 `SplitCSVNonEmpty`（拆 + trim + 丢空项，空串返回 **nil** 而非空切片——`SplitByComma` 只是 `strings.Split`，`SplitWith` 按空白切会拆坏含空格的值）；JSON 字段级脱敏 `MaskJSONFields`（顶层对象字段值替换为固定文案：字段缺省时补上、解析失败透传 json 包**原始错误**不包装、输出经 map 字典序重序列化——既有消费方把错误文本透传到响应，包装即改文案） |
-| `slicex` | `Partition` 二分组（保序）、GroupBy 等切片操作 |
+| `slicex` | `Partition` 二分组（保序）、GroupBy 等切片操作；v0.82.0 起确定性优先级排序 `Order`/`TopK`（int 优先级降序 + string key 升序平局，pkg#784）；v0.83.0 起比较器版 `OrderBy`/`TopKBy`（全序比较器，支持 float64 指标优先级与数值平局，pkg#794） |
 | `container` | 泛型容器（v0.9.0 起，收编原 `collectionx`）：`Set`（集合代数并/交/差）、`Ring` 定长环形缓冲、`Queue` 阻塞队列、`SafeMap`（RWMutex）、`Map`（sync.Map 背书，读多写少）、`Slice` 并发安全切片——参考 go-kratos/kit container 设计 |
 | `enumx` | 枚举：确定性顺序的 All/Values/解析（map 遍历乱序问题的解法） |
 | `convert` | 字符串/数字/布尔/切片的宽容转换（脏输入友好）+ **可信代理客户端 IP 解析**（v0.25.2 起，v0.26.0 收紧）：`ResolveClientIP(remote, xff, trustedProxies)` 是**框架无关的纯函数**——XFF 从右向左跳过可信代理，伪造值不采信，直连不可信时忽略一切代理头；v0.26.0 起**默认不采信 X-Real-IP**（单跳头无法区分「代理写的」与「客户端自带的」，网关默认不写该头但透传客户端自带的 ⇒ 客户端可任意改写自己的客户端 IP，pkg#106），确需采信改用集合形态 `ResolveClientIPWithSetAndXRI`（先 `NewTrustedProxySet` 构造集合）；代理头候选值做**合法性校验与端口归一**（非法段不进返回值——任意字符串进限流/锁定键等于绕过计数桶且可污染日志，pkg#104）；裸 IP 形态的可信代理条目现在生效（此前被静默忽略：配置不生效且无告警）；`NewTrustedProxySet` 构造期解析清单、请求期零 CIDR 解析（热路径，pkg#107）；`ResolveClientIPWithSet`/`ResolveClientIPWithSetAndXRI` 是集合形态（热路径）入口，Hertz 等框架适配层复用同一份口径，不再各写一遍 |
@@ -54,6 +54,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 | `secretx` | 静态敏感凭证的信封加密原语（v0.34.0 起）——`ParseKey`（base64 + 16/24/32B 校验，错误带实际长度上下文）+ `NewBox` 构造期 fail-fast（缺钥 `ErrNoKey`，**不提供缺钥明文透传降级**）+ `Box.Seal/Open`（`"v1:"+base64(nonce‖ct)`，AES-GCM 必带认证、crypto/rand 随机 nonce、与 domain-manage 手搓形态逐字节兼容——存量数据零迁移）+ `SealWithAAD/OpenWithAAD` 绑定行 id/用途防密文挪用 + `ErrUnsupportedVersion` 版本前缀识别位（主密钥轮换缝线）+ `ErrBadCiphertext` 统一表述（密钥不匹配与密文损坏不可区分，不向日志泄露配钥关系）（#177）+ 内存态持有原语 `SecureString`/`SecureBytes`（v0.36.0 起，收编 zentao-mini/max 同源实现）——XOR 混淆存储防内存明文扫描 + Set/Clear 双向零化 + Get 副本隔离 + `EqualConstantTime`（crypto/subtle）；设计立场：内存扫描缓解而非加密，静态落库走 Box |
 | `urlguard` | 出站 URL 的 SSRF 防护原语：层 1 `CheckURL` 字面量校验（私网/loopback/链路本地含云元数据 169.254.169.254/CGNAT/ULA、`.internal`/`.local`/`localhost` 域名、scheme 白名单、IPv6 特殊用途段与 NAT64 段——`64:ff9b::/96`（`64:ff9b::7f00:1` 即 127.0.0.1 的 IPv6 写法）等可指向回环/内网、exotic IPv4 字面量形态 `0x7f000001`/`127.1`/`2130706433` 一律拒——标准库解析器不认、宽松解析器当地址）；层 2 `DialFunc` 拨号包装——解析出的每个 IP 预检 + 实际 RemoteAddr 端点核对（闭合重解析 TOCTOU 窗口，覆盖 Happy-Eyeballs）；IPv4-mapped IPv6 归一；构造态豁免 `WithAllowPrivate`/`WithAllowCIDRs`/`WithAllowDomains`；精确 host 白名单 `WithExactHosts`（host[:port] 必须完全相等——后缀豁免只能"放宽某域及其子域"，钉死到具体 host 需要这一档；与豁免维度独立，命中后仍走 scheme 与私网判定）；**自定义判定钩子** `WithCheckIPFunc`/`WithCheckHostFunc`（放行型模型表达不了限制型策略——IP 白/黑名单、域名白/黑名单；注入后消费方的策略成为单一判定源，且同时作用于「预检」与「建连后端点复核」两处，重解析窗口由消费方自己的策略闭合，不必在 urlguard 之外再叠一层自有端点判定；判定顺序内置在前、自定义在后，构造态豁免只豁免内置判定、不再跳过自定义判定，#91）；与 httpx `WithDialFunc` 一行组合 |
 | `procx` | 子进程治理原语（v0.38.2 起，pkg#284）：进程**树**终止（`Run`/`Command`，unix 进程组 + 跨组逃逸清扫、windows Job Object/taskkill）+ **最小环境** `WithEnv`/`ChildEnv`（白名单默认拒绝）+ 输出**封顶** `WithOutputLimit`（边读边截+继续排空，截断可判定）；v0.44.0 起子进程**内存上限**（#359）：`WithMemoryLimit`/`MemGroup`（cgroup v2 `memory.max` 创建·Attach·清理三步原语 + `MemoryLimitCapable` 问询面，换出面 `memory.swap.max` 一并封死）——兑现失败 fail closed **拒绝执行**不静默不限（手搓写错的失效形态正是「静默不限」），OOM-kill（信号杀）与自己非零退出可辨，非 Linux 如实降级不假装支持 |
+| `procfs` | /proc 读取/解析原语（v0.83.0 起新增，pkg#795）：PSI pressure（`ReadPressure`/`ParsePressure`，/proc/pressure/{cpu,memory,io}，cpu 无 full 行时 `Full` 为 nil、资源白名单拒绝路径穿越）+ 进程 stat（`ReadProcStat`/`ParseProcStat`，comm 按最后 `)` 切分，字段序号按 proc(5)）+ status（`ReadProcStatus`/`ParseProcStatus`，Threads/FDSize 缺行用 `ThreadsOK`/`FDSizeOK` 表达、不拿零值冒充）+ 通用 `ParseKeyValueLines`；文件缺失/字段缺行/脏值显式报错（`ErrUnsupported`、os 错误、带行号/字段名 error），纯 stdlib 无 cgo，Linux 读取面在 `_linux.go`、非 Linux 返回 `ErrUnsupported` 不炸构建 |
 | `ctxscope` | 类型安全的请求级作用域传递原语（#201）：`Key[T]` 以命名空间 + 泛型参数双隔离（可作 map key / 结构体字段 / 包级变量），防跨包 key 碰撞 |
 | `distlock` | 后端中立分布式锁契约单源（etcdx#123 治本侧）：`Locker` 接口 + `ErrLockNotAcquired`/`ErrLockTimeout`/`ErrLockNotHeld` 哨兵 + `WithLock` 骨架；零依赖（redisx/etcdx 各自实现，消费方只认这一个 interface 类型，`errors.Is` 跨后端分类正确） |
 | `reflectx` | 反射共享原语单源（core#130 治本）：`DeepCopyValue` 深拷贝——指针环防护（按指针身份记忆、先注册再下探，环内结构共享关系原样保留） |
