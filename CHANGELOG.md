@@ -1,3 +1,9 @@
+## [v0.83.0] — 2026-12-16
+
+- feat(slicex): 新增比较器版 OrderBy/TopKBy（float64 指标优先级 + 数值平局，pkg#794）；feat(procfs): 新增 /proc 读取/解析原语子包（PSI pressure / 进程 stat·status，缺失显式报错不伪装零值，pkg#795）
+
+关联问题单：pkg#794、pkg#795。
+
 ## [v0.82.0] — 2026-12-13
 
 - slicex 新增确定性优先级排序 Order/TopK（pkg#784，收编 goagent-kernel#664 的 scheduling.Order/TopK）——(优先级降序, key 升序) + 输入重排不影响结果：同优先级内名字层平局裁决、配置重排不换执行次序、零值优先级排最后（漏声明拿最弱档）、TopK n≤0 返回空；泛化唯一处是优先级收 func(T) int，编排侧具名类型留 kernel 做转换
