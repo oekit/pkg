@@ -1,3 +1,9 @@
+## [v0.84.0] — 2026-12-19
+
+- feat(distlock): locallock 单进程 Locker——租约语义与分布式后端同形（TTL 死线到点即失效 + ownerID 凭据 Unlock「只有持有人能释放」+ 过期接管陈旧持有者 ErrLockNotHeld + Lock 超时严格上界 redisx#178 口径），单机互斥免拉 Redis/etcd，WithLock 编排层跨后端零改动（#801）；docs/api-compat.md 补齐 49 包承诺表（既有缺口——--check-compat-doc 门禁在 main 上即红，本次补齐后 pkg 门禁首次完整可判）
+
+关联问题单：pkg#801。
+
 ## [v0.83.0] — 2026-12-16
 
 - feat(slicex): 新增比较器版 OrderBy/TopKBy（float64 指标优先级 + 数值平局，pkg#794）；feat(procfs): 新增 /proc 读取/解析原语子包（PSI pressure / 进程 stat·status，缺失显式报错不伪装零值，pkg#795）
