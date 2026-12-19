@@ -14,6 +14,63 @@
 > 但**各自成册**——两仓的包集合、breaking 纪律与发版节奏都不同，
 > 共用一份文档会让两边的裁决依据互相污染。
 
+## 承诺表
+
+机器可读的包级承诺快照（与 `api-lifecycle.yaml` 的 packages 段逐行一致，
+`--check-compat-doc` 门禁核对；逐包理由/破坏史看 yaml 的 reason 字段）：
+
+| 包 | 级别 | since | 说明 |
+|---|---|---|---|
+| `errors` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `convert` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `encoding` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `stringx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `slicex` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `mathx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `pathx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `jsonrepair` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `httpjson` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `procx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `shellx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `urlguard` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `cache` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `pagination` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `distlock` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `reflectx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `timex` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `timex/cron` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `container` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `contextx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `ctxscope` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `singleflighttest` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `ptrx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `secretx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `pii` | Stable | v0.57.0 | Stable：同一 minor 线内只 additive |
+| `auditchain` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `tarx` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `sse` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `webhook` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `bufiox` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `errors/panictest` | Experimental | v0.71.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `subhub` | Experimental | v0.57.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `gosafe` | Experimental | v0.64.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `canon` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `bloomx` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `strmap` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `enumx` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `cli` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `pack` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `resumable` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `envx` | Experimental | v0.76.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `internal/logkv` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
+| `internal/singleflight` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
+| `besteffort` | Experimental | v0.68.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `cache/cachetest` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `timex/clocktest` | Experimental | v0.65.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `seqgate` | Experimental | v0.80.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `procfs` | Experimental | v0.83.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `distlock/locallock` | Experimental | v0.84.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+
 ## 为什么要机器可判
 
 本仓发版历史里已有多轮 BREAKING：`cache` 的 Checker 构造期 fail-fast、
