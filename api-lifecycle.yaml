@@ -255,10 +255,18 @@ packages:
     level: Experimental
     since: v0.83.0
     reason: /proc 读取/解析原语（Linux PSI pressure、进程 stat/status + 跨平台 label k=v / key: value 行解析），v0.83.0 起立包（pkg#795）。新包消费方为零（manage-agent 待接入），接口面尚未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律先不定 Stable 承诺。
+  - pkg: kv
+    level: Experimental
+    since: v0.85.0
+    reason: 后端中立 KV 门面（pkg#806，中立面自 redisx/kv#377 迁入——对照 distlock/cache 先例定居模式：中立契约+本地后端住 pkg、Redis 适配器住 redisx）：Store 接口七操作（string/hash 读写删 + Expire，(value,found,err) 三态）、ErrWrongType 哨兵、LocalStore 进程内 TTL map（LRU 上限 + 后台清扫 + 时钟注入）；契约套件 kvtest.Run 导出（cachetest 同形态），双后端同跑钉语义对齐。仅标准库依赖；消费方为零 ⇒ Experimental，since 记首次落地发布版 v0.85.0。
   - pkg: distlock/locallock
     level: Experimental
     since: v0.84.0
     reason: distlock.Locker 的单进程内存实现（redisx#378）：租约语义与分布式后端同形（TTL 死线 + ownerID 凭据 Unlock + 过期接管 ErrLockNotHeld），单机部署不必为互斥拉起 Redis/etcd，WithLock 编排层跨后端零改动；无 watchdog 续期/无 graceful degradation（进程内状态，godoc 明示差异）。消费方为零、新包判据未成熟 ⇒ Experimental，since 记首次落地发布版 v0.84.0。
+  - pkg: kv/kvtest
+    level: Experimental
+    since: v0.85.0
+    reason: kv.Store 契约测试套件（cachetest 同形态：Run 参数化后端工厂，场景=Basics/TTL/Hash/WrongType 全链），redisx/kv 的 Redis 后端在其仓内跑同一套件钉语义对齐。测试基建包，外部不可当生产依赖（_test 语义之外仅测试仓引用）⇒ Experimental，since 记 v0.85.0。
 
 # ── symbol 级退役登记（2026-11-28 治理审计）──
 # 与 packages 段的分工：packages 给包定级（level 必填）；symbols 段只登记
