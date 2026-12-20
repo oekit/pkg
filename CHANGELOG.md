@@ -1,3 +1,9 @@
+## [v0.85.0] — 2026-12-20
+
+- feat(kv): 后端中立 KV 门面中立面迁入——Store 接口七操作（string/hash 读写删 + Expire，(value,found,err) 三态）+ ErrWrongType 哨兵 + LocalStore 进程内 TTL map（LRU 上限 + 后台清扫 + 时钟注入）+ kvtest.Run 契约套件导出（cachetest 同形态，双后端同跑钉语义对齐），仅标准库依赖（#806；中立面自 redisx/kv 迁入，对照 distlock/cache 先例定居模式：中立契约+本地后端住 pkg、Redis 适配器住 redisx）
+
+关联问题单：pkg#806。
+
 ## [v0.84.0] — 2026-12-19
 
 - feat(distlock): locallock 单进程 Locker——租约语义与分布式后端同形（TTL 死线到点即失效 + ownerID 凭据 Unlock「只有持有人能释放」+ 过期接管陈旧持有者 ErrLockNotHeld + Lock 超时严格上界 redisx#178 口径），单机互斥免拉 Redis/etcd，WithLock 编排层跨后端零改动（#801）；docs/api-compat.md 补齐 49 包承诺表（既有缺口——--check-compat-doc 门禁在 main 上即红，本次补齐后 pkg 门禁首次完整可判）
