@@ -1,3 +1,11 @@
+## [v0.86.0] — 2026-12-22
+
+- BREAKING(slicex): 删除兼容脚枪 First（谓词在前 + 裸零值返回）→ 统一用 Find(s, fn) (E, bool)
+BREAKING(stringx): 删除重复特化函数 Contains/Filter/Remove/Union → slices.Contains/KeepFunc/slicex.Remove/slicex.Union
+BREAKING(sse): 删除无 ctx 兼容 API（ReplayFunc/NewResponder/ReplaySince 旧形态）——统一 ctx 感知唯一形态 ReplayFunc(ctx, after)/NewResponder/ReplaySince
+feat(errors): PanicError 增 Task 字段（非空时 Error() 带 task=<Task>: 前缀），为全矩阵单一 panic 载体（concurrency/async、core/chain 别名收编）铺路
+fix(procfs): 删除 avg_total 旧别名键（只认 total）；chore: 删 httpjson 未导出历史入口 parseRetryAfter 与 cache 包内别名 defaultNullTTL
+
 ## [v0.85.0] — 2026-12-20
 
 - feat(kv): 后端中立 KV 门面中立面迁入——Store 接口七操作（string/hash 读写删 + Expire，(value,found,err) 三态）+ ErrWrongType 哨兵 + LocalStore 进程内 TTL map（LRU 上限 + 后台清扫 + 时钟注入）+ kvtest.Run 契约套件导出（cachetest 同形态，双后端同跑钉语义对齐），仅标准库依赖（#806；中立面自 redisx/kv 迁入，对照 distlock/cache 先例定居模式：中立契约+本地后端住 pkg、Redis 适配器住 redisx）
