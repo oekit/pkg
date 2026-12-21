@@ -26,7 +26,7 @@ type Pressure struct {
 //
 // 语义：
 //   - `some` 行必须存在；`full` 行可选（缺失时 Full=nil）；
-//   - 每条行必须含 avg10 / avg300 / total（或兼容 avg_total 别名）三个键且为有限非负 float；
+//   - 每条行必须含 avg10 / avg300 / total 三个键且为有限非负 float；
 //   - 未知 label、重复 label、缺键、脏值一律报错（不静默当 0）。
 func ParsePressure(raw string) (Pressure, error) {
 	lines, err := ParseKeyValueLines(raw)
@@ -98,9 +98,8 @@ func parsePressureValues(ln KVLine) (PressureValues, error) {
 	if pv.Avg300, err = require("avg300"); err != nil {
 		return PressureValues{}, err
 	}
-	// Linux 内核实际字段名是 total（proc(5) / kernel psi.c）；issue 文案写
-	// avg_total ⇒ 两者都接受，优先 total（真实内核口径）。
-	if pv.AvgTotal, err = require("total", "avg_total"); err != nil {
+	// 字段名是 total（proc(5) / kernel psi.c 的真实内核口径）。
+	if pv.AvgTotal, err = require("total"); err != nil {
 		return PressureValues{}, err
 	}
 	return pv, nil

@@ -110,7 +110,7 @@ func (t RetryAfterTransport) RoundTrip(req *http.Request) (*http.Response, error
 	resp, err := base.RoundTrip(req)
 	if err == nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
 		if h, ok := req.Context().Value(retryAfterKey{}).(*retryAfterHolder); ok {
-			if d := parseRetryAfter(resp.Header.Get("Retry-After")); d > 0 {
+			if d, ok := ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && d > 0 {
 				h.set(d)
 			}
 		}
@@ -178,12 +178,4 @@ func ParseRetryAfter(v string, now time.Time) (time.Duration, bool) {
 		return d, true
 	}
 	return 0, false
-}
-
-// parseRetryAfter 是 ParseRetryAfter 的历史入口（仅返回时长、丢失 presence），
-// 保留签名供既有捕获链路与测试兼容；无法解析/缺失/坏值映射为 0，与旧行为
-// 一致（"0" 的时长同为 0，只是 presence 由新入口承载）。
-func parseRetryAfter(v string) time.Duration {
-	d, _ := ParseRetryAfter(v, time.Now())
-	return d
 }

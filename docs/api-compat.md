@@ -21,11 +21,11 @@
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `errors` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `errors` | Stable | v0.86.0 | Stable：同一 minor 线内只 additive |
 | `convert` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `encoding` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
-| `stringx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
-| `slicex` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `stringx` | Stable | v0.86.0 | Stable：同一 minor 线内只 additive |
+| `slicex` | Stable | v0.86.0 | Stable：同一 minor 线内只 additive |
 | `mathx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `pathx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `jsonrepair` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
@@ -48,7 +48,7 @@
 | `pii` | Stable | v0.57.0 | Stable：同一 minor 线内只 additive |
 | `auditchain` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `tarx` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
-| `sse` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `sse` | Stable | v0.86.0 | Stable：同一 minor 线内只 additive |
 | `webhook` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `bufiox` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `errors/panictest` | Experimental | v0.71.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
@@ -68,7 +68,7 @@
 | `cache/cachetest` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `timex/clocktest` | Experimental | v0.65.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `seqgate` | Experimental | v0.80.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
-| `procfs` | Experimental | v0.83.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `procfs` | Experimental | v0.86.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `kv` | Experimental | v0.85.0 | 后端中立 KV 门面（本地/Redis 双后端 + kvtest 契约套件），零生产下游，不承诺兼容 |
 | `kv/kvtest` | Experimental | v0.85.0 | kv.Store 契约测试套件（cachetest 同形态），不承诺兼容 |
 | `distlock/locallock` | Experimental | v0.84.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |

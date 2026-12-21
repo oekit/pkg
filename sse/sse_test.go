@@ -78,7 +78,7 @@ func eventFrame(id uint64, typ, data string) string {
 func TestReplayWindowOrderAndDedup(t *testing.T) {
 	hub := NewHub()
 	afterCh := make(chan uint64, 1)
-	replay := func(after uint64) []Event {
+	replay := func(_ context.Context, after uint64) []Event {
 		afterCh <- after
 		hub.Emit(Event{ID: 6, Data: "during"}) // 模拟回放进行中的实时广播（与窗口尾重叠）
 		return []Event{
@@ -131,7 +131,7 @@ func TestReplayWindowOrderAndDedup(t *testing.T) {
 // 分帧（EventSource 忽略），空闲期按间隔持续发出、不夹带事件帧。
 func TestHeartbeatFrameShape(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil },
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil },
 		WithHeartbeat(20*time.Millisecond)))
 	defer srv.Close()
 
@@ -151,7 +151,7 @@ func TestHeartbeatFrameShape(t *testing.T) {
 // TestHeartbeatCommentOverride 心跳文案可换（`: ping` 形态等价合法）。
 func TestHeartbeatCommentOverride(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil },
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil },
 		WithHeartbeat(15*time.Millisecond), WithHeartbeatComment(": ping")))
 	defer srv.Close()
 
@@ -169,7 +169,7 @@ func TestHeartbeatCommentOverride(t *testing.T) {
 // TestResponseHeaders 契约：SSE 应答头四件套齐备且状态 200。
 func TestResponseHeaders(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil },
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil },
 		WithHeartbeat(time.Hour)))
 	defer srv.Close()
 
@@ -196,7 +196,7 @@ func TestResponseHeaders(t *testing.T) {
 // 死订阅），断开后的广播安全无害。
 func TestClientDisconnectCleanup(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil },
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil },
 		WithHeartbeat(15*time.Millisecond)))
 	defer srv.Close()
 
@@ -222,7 +222,7 @@ func TestClientDisconnectCleanup(t *testing.T) {
 // 无操作、Close 幂等、Close 后 Subscribe 返回已关闭通道。
 func TestHubCloseEndsStreams(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil },
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil },
 		WithHeartbeat(time.Hour)))
 	defer srv.Close()
 
@@ -309,7 +309,7 @@ func TestCursorParsing(t *testing.T) {
 // 拒绝路径不留订阅。
 func TestBadCursorRejected(t *testing.T) {
 	hub := NewHub()
-	srv := httptest.NewServer(NewResponder(hub, func(uint64) []Event { return nil }))
+	srv := httptest.NewServer(NewResponder(hub, func(context.Context, uint64) []Event { return nil }))
 	defer srv.Close()
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
@@ -335,7 +335,7 @@ func TestBadCursorRejected(t *testing.T) {
 func TestFullReplayWithoutCursor(t *testing.T) {
 	hub := NewHub()
 	afterCh := make(chan uint64, 1)
-	srv := httptest.NewServer(NewResponder(hub, func(a uint64) []Event {
+	srv := httptest.NewServer(NewResponder(hub, func(_ context.Context, a uint64) []Event {
 		afterCh <- a
 		return []Event{{ID: 1, Data: "x"}}
 	}, WithHeartbeat(time.Hour)))
@@ -407,7 +407,7 @@ func TestEventFrame_DataLineTerminators(t *testing.T) {
 // TestReplaySince_SkipsZeroID 钉住 #564(b)：0 是「无游标」哨兵，不是合法
 // 事件 ID——回放窗口里 ID=0 的帧一律跳过，游标不因它推进/回退。
 func TestReplaySince_SkipsZeroID(t *testing.T) {
-	events, cur := ReplaySince(0, func(uint64) []Event {
+	events, cur := ReplaySince(context.Background(), 0, func(context.Context, uint64) []Event {
 		return []Event{
 			{ID: 0, Data: "zero"},
 			{ID: 1, Data: "one"},
@@ -424,15 +424,15 @@ func TestReplaySince_SkipsZeroID(t *testing.T) {
 	}
 }
 
-// TestReplaySinceCtx 钉住 #564(c)：ctx 感知回放收到调用方 ctx 与 after；
+// TestReplaySinceCtx 钉住 #564(c)：回放收到调用方 ctx 与 after；
 // ctx 已取消时不调用 replay（空窗口、游标停在 after）；nil ctx 兜底
 // Background。
-func TestReplaySinceCtx(t *testing.T) {
+func TestReplaySince(t *testing.T) {
 	type ctxKey struct{}
 	ctx := context.WithValue(context.Background(), ctxKey{}, "v")
 	var gotCtx context.Context
 	var gotAfter uint64
-	events, cur := ReplaySinceCtx(ctx, 4, func(c context.Context, after uint64) []Event {
+	events, cur := ReplaySince(ctx, 4, func(c context.Context, after uint64) []Event {
 		gotCtx, gotAfter = c, after
 		return []Event{{ID: 5, Data: "five"}}
 	})
@@ -450,7 +450,7 @@ func TestReplaySinceCtx(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	calls := 0
-	events, cur = ReplaySinceCtx(canceled, 7, func(context.Context, uint64) []Event {
+	events, cur = ReplaySince(canceled, 7, func(context.Context, uint64) []Event {
 		calls++
 		return []Event{{ID: 8, Data: "eight"}}
 	})
@@ -464,7 +464,7 @@ func TestReplaySinceCtx(t *testing.T) {
 	// nil ctx 视同 Background，replay 收到非 nil ctx。
 	var gotNilFallback context.Context
 	//nolint:staticcheck // SA1012：传 nil ctx 正是本测试点
-	_, _ = ReplaySinceCtx(nil, 0, func(c context.Context, _ uint64) []Event {
+	_, _ = ReplaySince(nil, 0, func(c context.Context, _ uint64) []Event {
 		gotNilFallback = c
 		return nil
 	})
@@ -474,13 +474,13 @@ func TestReplaySinceCtx(t *testing.T) {
 }
 
 // TestResponderCtx_ReplaySeesRequestCancellation 钉住 #564(c)：net/http
-// 应答器把 req.Context() 交给 ReplayFuncCtx——客户端断开后回放 ctx 关闭，
+// 应答器把 req.Context() 交给 ReplayFunc——客户端断开后回放 ctx 关闭，
 // 宿主取数可随连接取消（此前 ReplayFunc 无 ctx，回放只能空跑完）。
 func TestResponderCtx_ReplaySeesRequestCancellation(t *testing.T) {
 	hub := NewHub()
 	replayCtxCh := make(chan context.Context, 1)
 	afterCh := make(chan uint64, 1)
-	srv := httptest.NewServer(NewResponderCtx(hub, func(ctx context.Context, after uint64) []Event {
+	srv := httptest.NewServer(NewResponder(hub, func(ctx context.Context, after uint64) []Event {
 		replayCtxCh <- ctx
 		afterCh <- after
 		return nil
@@ -509,8 +509,7 @@ func TestResponderCtx_ReplaySeesRequestCancellation(t *testing.T) {
 // TestConstructorFailFast 构造期非法值 fail-fast（仓规总则①）。
 func TestConstructorFailFast(t *testing.T) {
 	hub := NewHub()
-	replay := ReplayFunc(func(uint64) []Event { return nil })
-	replayCtx := ReplayFuncCtx(func(context.Context, uint64) []Event { return nil })
+	replay := ReplayFunc(func(context.Context, uint64) []Event { return nil })
 	mustPanic := func(name string, f func()) {
 		t.Helper()
 		defer func() {
@@ -522,15 +521,14 @@ func TestConstructorFailFast(t *testing.T) {
 	}
 	mustPanic("nil Source", func() { _ = NewResponder(nil, replay) })
 	mustPanic("nil ReplayFunc", func() { _ = NewResponder(hub, nil) })
-	mustPanic("nil Source（ctx）", func() { _ = NewResponderCtx(nil, replayCtx) })
-	mustPanic("nil ReplayFuncCtx", func() { _ = NewResponderCtx(hub, nil) })
 	mustPanic("心跳非正数", func() { _ = NewResponder(hub, replay, WithHeartbeat(0)) })
 	mustPanic("心跳负数", func() { _ = NewResponder(hub, replay, WithHeartbeat(-time.Second)) })
 	mustPanic("注释无冒号", func() { _ = NewResponder(hub, replay, WithHeartbeatComment("ping")) })
 	mustPanic("注释含换行", func() { _ = NewResponder(hub, replay, WithHeartbeatComment(": a\nb")) })
 	mustPanic("缓冲非正数", func() { _ = NewHub(WithSubscriberBuffer(0)) })
-	mustPanic("nil 回放内核入参", func() { _, _ = ReplaySince(0, nil) })
-	mustPanic("nil ctx 回放内核入参", func() { _, _ = ReplaySinceCtx(context.Background(), 0, nil) })
+	mustPanic("nil 回放内核入参", func() { _, _ = ReplaySince(context.Background(), 0, nil) })
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本测试点（nil replay 先 panic）
+	mustPanic("nil ctx 回放内核入参", func() { _, _ = ReplaySince(nil, 0, nil) })
 }
 
 // TestCursorAccept 契约：去重游标只接受 ID 严格大于已见最大 ID 的事件；
@@ -577,7 +575,7 @@ func TestCursorAccept(t *testing.T) {
 func TestReplaySinceDedupAndOrder(t *testing.T) {
 	hub := NewHub()
 	afterCh := make(chan uint64, 1)
-	replay := func(after uint64) []Event {
+	replay := func(_ context.Context, after uint64) []Event {
 		afterCh <- after
 		hub.Emit(Event{ID: 6, Data: "during"}) // 回放进行中的实时广播（与窗口尾重叠）
 		return []Event{
@@ -592,7 +590,7 @@ func TestReplaySinceDedupAndOrder(t *testing.T) {
 	defer cancel()
 	hub.Emit(Event{ID: 2, Data: "stale"}) // 游标之前的实时帧：应被去重跳过
 
-	backlog, cur := ReplaySince(2, replay) // 再按游标回放
+	backlog, cur := ReplaySince(context.Background(), 2, replay) // 再按游标回放
 	if got := <-afterCh; got != 2 {
 		t.Fatalf("replay 收到 after = %d，应为游标 2", got)
 	}
@@ -637,7 +635,7 @@ func TestReplaySinceDedupAndOrder(t *testing.T) {
 // TestReplaySinceDefensiveFilter 契约兜底：宿主回放窗口即使乱序/越界，
 // 内核也只接受 ID > after 且严格递增的帧（与 Responder 原实现同口径）。
 func TestReplaySinceDefensiveFilter(t *testing.T) {
-	events, cur := ReplaySince(2, func(uint64) []Event {
+	events, cur := ReplaySince(context.Background(), 2, func(context.Context, uint64) []Event {
 		return []Event{
 			{ID: 5, Data: "a"},
 			{ID: 3, Data: "b"}, // 小于已接受游标：跳过
@@ -655,7 +653,7 @@ func TestReplaySinceDefensiveFilter(t *testing.T) {
 	}
 
 	// 空窗口：游标停在 after，不改写调用方入参。
-	empty, cur2 := ReplaySince(9, func(uint64) []Event { return nil })
+	empty, cur2 := ReplaySince(context.Background(), 9, func(context.Context, uint64) []Event { return nil })
 	if len(empty) != 0 || cur2.Last() != 9 {
 		t.Fatalf("空窗口应无事件且游标 9，got %+v / %d", empty, cur2.Last())
 	}
@@ -667,7 +665,7 @@ func TestReplaySinceDefensiveFilter(t *testing.T) {
 // 以此驱动自己的写帧/心跳循环，本读出面是跨传输单源的接缝）。
 func TestResponderHeartbeatConfigReadback(t *testing.T) {
 	hub := NewHub()
-	replay := ReplayFunc(func(uint64) []Event { return nil })
+	replay := ReplayFunc(func(context.Context, uint64) []Event { return nil })
 
 	r := NewResponder(hub, replay)
 	if got := r.Heartbeat(); got != DefaultHeartbeat {

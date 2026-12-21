@@ -346,7 +346,7 @@ func (c *LocalCache[T]) setNullMarkerIfGen(key string, ttl time.Duration, gen ui
 // 0（未设置）→ 默认 1 分钟；负值 → 原样返回（<=0 表示禁用）。
 func (c *LocalCache[T]) effectiveNullTTL() time.Duration {
 	if c.cfg.NullTTL == 0 {
-		return defaultNullTTL
+		return DefaultNullTTL
 	}
 	return c.cfg.NullTTL
 }
