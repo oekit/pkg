@@ -1,69 +1,20 @@
 package stringx
 
 import (
-	"slices"
-	"strings"
 	"testing"
 	"unicode"
-
-	"github.com/oekit/pkg/slicex"
 )
 
-func TestContains(t *testing.T) {
-	tests := []struct {
-		name string
-		list []string
-		str  string
-		want bool
-	}{
-		{"found", []string{"a", "b", "c"}, "b", true},
-		{"not found", []string{"a", "b", "c"}, "d", false},
-		{"empty list", []string{}, "a", false},
-		{"nil list", nil, "a", false},
-		{"contains empty string", []string{"", "a"}, "", true},
-		{"spaces and semicolon", []string{"a b", "c;d"}, "c;d", true},
-		{"single quote", []string{"it's"}, "it's", true},
-	}
-	// #242：实现转发 stdlib slices.Contains 后，逐项同时钉住两函数一致
-	//（语义单源在 stdlib slices，#536d）。
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := Contains(tt.list, tt.str); got != tt.want {
-				t.Errorf("Contains() = %v, want %v", got, tt.want)
-			}
-			if got := slices.Contains(tt.list, tt.str); got != tt.want {
-				t.Errorf("slices.Contains() = %v, want %v（两函数必须一致）", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestFilter 钉住 #173 语义对齐：Filter=保留命中（与 slicex.Filter 同向）。
-// 历史行为（剔除命中）迁移至 DeleteFunc。
-func TestFilter(t *testing.T) {
-	// Filter 保留满足条件的字符（与 slicex.Filter / 主流 filter 语义一致）
-	result := Filter("abc123def456", func(r rune) bool {
-		return r >= '0' && r <= '9'
-	})
-	if result != "123456" {
-		t.Errorf("Filter() = %v, want %v", result, "123456")
-	}
-}
-
-// TestKeepFunc 对偶入口：KeepFunc=保留命中，与 Filter 同语义（方向在调用点自解释）。
+// TestKeepFunc：保留命中（方向在调用点自解释，命名对齐 slices.KeepFunc）。
 func TestKeepFunc(t *testing.T) {
 	pred := func(r rune) bool { return r >= '0' && r <= '9' }
 	result := KeepFunc("abc123def456", pred)
 	if result != "123456" {
 		t.Errorf("KeepFunc() = %v, want %v", result, "123456")
 	}
-	if result != Filter("abc123def456", pred) {
-		t.Errorf("KeepFunc 应与 Filter 同语义，got %v", result)
-	}
 }
 
-// TestDeleteFunc 对偶入口：DeleteFunc=剔除命中（Filter v0.32 及以前的行为，
-// #173 语义对齐后迁移至此）。
+// TestDeleteFunc 对偶入口：DeleteFunc=剔除命中。
 func TestDeleteFunc(t *testing.T) {
 	result := DeleteFunc("abc123def456", func(r rune) bool {
 		return r >= '0' && r <= '9'
@@ -75,30 +26,14 @@ func TestDeleteFunc(t *testing.T) {
 
 // TestDeleteFunc_ControlChars 钉住 #173 实测事故场景（domain-manage echoSafe）：
 // 404 文案回显路径参数的净化——剔除控制字符（该回显面还接收 %00 类输入）。
-// 方向自解释后不再写反：DeleteFunc 剔除命中；Filter=保留命中，剔除须取反谓词。
 func TestDeleteFunc_ControlChars(t *testing.T) {
 	raw := "ok\x00\x07\r\n\u007f!" // 正常字符夹控制字符
 	want := "ok!"
 	if got := DeleteFunc(raw, unicode.IsControl); got != want {
 		t.Errorf("DeleteFunc(control) = %q, want %q", got, want)
 	}
-	if got := Filter(raw, func(r rune) bool { return !unicode.IsControl(r) }); got != want {
-		t.Errorf("Filter(!control) = %q, want %q", got, want)
-	}
-}
-
-// TestFilter_AlignsWithSlicex（#173）：同库 Filter 语义一致——stringx.Filter
-// 与 slicex.Filter 都是「保留命中」（修复前一个删一个留、同名反方向，写反零报错）。
-func TestFilter_AlignsWithSlicex(t *testing.T) {
-	pred := func(r rune) bool { return r >= '0' && r <= '9' }
-	s := "abc123def456"
-	want := "123456"
-
-	if got := Filter(s, pred); got != want {
-		t.Fatalf("stringx.Filter = %q, want %q", got, want)
-	}
-	if got := string(slicex.Filter([]rune(s), pred)); got != want {
-		t.Fatalf("slicex.Filter = %q, want %q（应与 stringx.Filter 同向）", got, want)
+	if got := KeepFunc(raw, func(r rune) bool { return !unicode.IsControl(r) }); got != want {
+		t.Errorf("KeepFunc(!control) = %q, want %q", got, want)
 	}
 }
 
@@ -178,13 +113,6 @@ func TestJoin(t *testing.T) {
 	}
 }
 
-func TestRemove(t *testing.T) {
-	result := Remove([]string{"a", "b", "c", "b"}, "b")
-	if len(result) != 2 || result[0] != "a" || result[1] != "c" {
-		t.Errorf("Remove() = %v, want [a c]", result)
-	}
-}
-
 func TestReverse(t *testing.T) {
 	tests := []struct {
 		name string
@@ -226,13 +154,6 @@ func TestTakeOne(t *testing.T) {
 func TestToCamelCase(t *testing.T) {
 	if got := ToCamelCase("Hello"); got != "hello" {
 		t.Errorf("ToCamelCase() = %v, want hello", got)
-	}
-}
-
-func TestUnion(t *testing.T) {
-	result := Union([]string{"a", "b"}, []string{"b", "c"})
-	if len(result) != 3 {
-		t.Errorf("Union() length = %v, want 3", len(result))
 	}
 }
 
@@ -304,20 +225,6 @@ func TestLastN_DocMatchesFirstN(t *testing.T) {
 	}
 	if got := LastN("abcdefghij", 3, "..."); got != "...hij" {
 		t.Errorf("LastN(abcdefghij,3,...) = %q, want \"...hij\"", got)
-	}
-}
-
-// TestUnion_OrderStable 钉住 #187：Union 保序（先 first 后 second）——
-// 此前 map 迭代构造，每次调用顺序不同。
-func TestUnion_OrderStable(t *testing.T) {
-	first := []string{"b", "a", "c"}
-	second := []string{"a", "d"}
-	want := []string{"b", "a", "c", "d"}
-	for i := range 20 {
-		got := Union(first, second)
-		if strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Fatalf("run %d: got %v want %v（顺序应稳定）", i, got, want)
-		}
 	}
 }
 

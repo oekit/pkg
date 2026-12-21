@@ -38,9 +38,6 @@ func goSafe(fn func()) { gosafe.Go(fn) }
 // 2026-12-01 数据族审计条目 5）。
 const DefaultNullTTL = 1 * time.Minute
 
-// defaultNullTTL 是包内历史名（保留为别名，内部调用点不动）。
-const defaultNullTTL = DefaultNullTTL
-
 // localEntry 本地缓存条目。
 // isNull=true 表示 null marker（数据不存在标记，防穿透），value 恒为 nil。
 type localEntry[T any] struct {

@@ -7,13 +7,11 @@ import (
 // ===== 查找面（#737）=====
 //
 // 泛型查找三件套的自然成员：Contains（成员判定）/ IndexOf（位置定位）/
-// Find（谓词查找）。此前本包只有 First——谓词查找有了，但返回裸零值
-// 且参数序倒挂（谓词在前、切片变参在后），「没找到」与「找到了零值」
-// 调用方分不开：对 []string 找不到返回 ""，与「找到了空串」不可分。
+// Find（谓词查找）。谓词查找只有 Find 一种形态（slice-first + 显式 ok 位）：
+// 对 []string 找不到返回 (\"\", false)，与「找到了空串」分得开。
 //
-// 家族单源纪律：stringx.Contains 是 []string 特化版（stringx/string.go:24），
-// 泛型版在本包补齐后，泛型切片判定不再被迫走 stdlib slices.Contains
-// （绕开家族单源）或手写 for range 循环。
+// 家族单源纪律：stringx 的 []string 特化重复件已删除，切片判定统一走本包
+// 泛型原语（或 stdlib slices 等价原语）。
 
 // Contains 判定 v 是否在 s 中（等值查找，成员判定面）。
 //
@@ -44,11 +42,10 @@ func IndexOf[E comparable](s []E, v E) int {
 
 // Find 返回 s 中第一个满足 fn 的元素，第二个返回值 = 是否命中。
 //
-// 这是查找面的**规范形态**：显式 ok 位让「没找到」与「找到了零值」分得开
-// ——裸零值返回（本包的 First）是隐性 footgun，本函数是它的替代形态。
+// 这是查找面的**唯一规范形态**：显式 ok 位让「没找到」与「找到了零值」
+// 分得开。
 //
-// 参数序为 slice-first（与本包 Filter/Map/Partition/GroupBy 一致）；
-// 谓词在前的形态是历史遗留（见 First），新代码用本函数。
+// 参数序为 slice-first（与本包 Filter/Map/Partition/GroupBy 一致）。
 //
 // nil 切片 / 空切片返回 (零值, false)。fn 命中零值元素时返回 (零值, true)
 // ——ok 位为 true 表示命中，与未命中的 false 分得开。
@@ -66,9 +63,8 @@ func Find[E any](s []E, fn func(E) bool) (E, bool) {
 
 // Union 合并两个切片并去重（保序：先 first 后 second）。
 //
-// 口径与 stringx.Union 逐字对齐（stringx/string.go:263）——
-// stringx 是 []string 特化版，本函数是泛型版：同一判据两包两形态的
-// 家族分裂在此收口（stringx 两函数保留，下游兼容）。
+// 切片集合原语的唯一实现（[]string 场景直接传 []string）；stringx 的
+// 历史特化重复件已删除。
 //
 // nil / 空切片返回非 nil 空切片（make 的零长切片）——调用方直接 append
 // 即可，不必判 nil。
@@ -92,10 +88,10 @@ func Union[T comparable](first, second []T) []T {
 
 // Remove 从 list 中移除 vs 里出现的所有元素（保序，其余元素顺序不变）。
 //
-// 口径与 stringx.Remove 对齐（stringx/string.go:187）：被移除的元素全部
+// 口径：被移除的元素全部
 // 移除（不是只移除首个），未出现在 list 中的 vs 是空操作。
 //
-// 返回新切片，不修改入参（stringx.Remove 同语义）。
+// 返回新切片，不修改入参。
 func Remove[T comparable](list []T, vs ...T) []T {
 	if len(vs) == 0 {
 		return append([]T(nil), list...)

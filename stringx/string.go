@@ -2,7 +2,6 @@ package stringx
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,34 +16,8 @@ var (
 	ErrInvalidRange = errors.New("substring range is inverted")
 )
 
-// Contains 检查 str 是否在 list 中。
-//
-// 语义单源在 stdlib slices.Contains（#536d；本函数相应直调 stdlib，保留
-// 仅为字符串场景的可读性——实现是一行转发，不是第二份副本，#242）。
-func Contains(list []string, str string) bool {
-	return slices.Contains(list, str)
-}
-
-// Filter 返回 s 中满足 filter 条件的字符（保留命中）。
-//
-// ⚠️ 语义变更（#173，破坏性）：v0.32 及以前本函数是「剔除命中」（命中即删），
-// 与同库 slicex.Filter（保留命中）同名反方向——谓词写反零报错，只是结果里
-// 多/少了字符（实测事故：净化函数按「保留命中」的肌肉记忆写谓词，控制字符
-// 被留在回显里）。v0.33.0 起与 slicex.Filter / 主流 filter 语义对齐（JS
-// Array.filter、Java Stream.filter、Rust Iterator::filter 皆保留命中）。
-//
-// 迁移（按意图二选一）：
-//   - 原「剔除命中」（filter(x)=true 的字符被删）：改用 DeleteFunc；
-//   - 原谓词写的是「保留条件」却以为在删：改用 Filter/KeepFunc（结果反转）。
-//
-// 方向要在调用点自解释时用 KeepFunc（保留命中）/ DeleteFunc（剔除命中）对偶入口。
-func Filter(s string, filter func(r rune) bool) string {
-	return KeepFunc(s, filter)
-}
-
 // KeepFunc 返回 s 中满足 keep 条件的字符（保留命中；方向自解释，命名对齐
-// slices.KeepFunc 的口径）。与 Filter 同语义——Filter 与 slicex.Filter
-// 对齐后即「保留命中」（#173）。
+// slices.KeepFunc 的口径）。
 func KeepFunc(s string, keep func(r rune) bool) string {
 	var n int
 	chars := []rune(s)
@@ -183,22 +156,6 @@ func NotEmpty(args ...string) bool {
 	return !HasEmpty(args...)
 }
 
-// Remove 从 strings 中移除指定的 strs。
-func Remove(list []string, strs ...string) []string {
-	out := append([]string(nil), list...)
-	for _, str := range strs {
-		var n int
-		for _, v := range out {
-			if v != str {
-				out[n] = v
-				n++
-			}
-		}
-		out = out[:n]
-	}
-	return out
-}
-
 // Reverse 反转字符串。
 func Reverse(s string) string {
 	runes := []rune(s)
@@ -257,30 +214,6 @@ func ToCamelCase(s string) string {
 		return string(unicode.ToLower(v)) + s[i+size:]
 	}
 	return ""
-}
-
-// Union 合并两个字符串切片并去重。
-func Union(first, second []string) []string {
-	// 保序实现（#187）：先 first 后 second 扫重——此前从 map 迭代构造结果，
-	// 每次调用顺序不同（Go map 遍历随机化），而同库 slicex.Unique 明确「保持
-	// 原始顺序」——两族口径相反。合并结果进 UI 列表/审计日志/签名串/缓存 key
-	// 时顺序抖动 = diff 噪声、快照比对 flaky、缓存命中率玄学下降。成本一致
-	// （同是 O(n+m) + 一次 map 查重）。
-	seen := make(map[string]struct{}, len(first)+len(second))
-	merged := make([]string, 0, len(first)+len(second))
-	for _, each := range first {
-		if _, ok := seen[each]; !ok {
-			seen[each] = struct{}{}
-			merged = append(merged, each)
-		}
-	}
-	for _, each := range second {
-		if _, ok := seen[each]; !ok {
-			seen[each] = struct{}{}
-			merged = append(merged, each)
-		}
-	}
-	return merged
 }
 
 // JoinWith 将字符串切片用指定分隔符连接。

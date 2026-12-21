@@ -34,17 +34,18 @@ func TestParseRetryAfter(t *testing.T) {
 		"18446744073709551614": 0, // 64 位下 Atoi 范围错误 → 0
 	}
 	for in, want := range cases {
-		if got := parseRetryAfter(in); got != want {
-			t.Fatalf("parseRetryAfter(%q) = %v, want %v", in, got, want)
+		got, _ := ParseRetryAfter(in, time.Now())
+		if got != want {
+			t.Fatalf("ParseRetryAfter(%q) = %v, want %v", in, got, want)
 		}
 	}
 	// HTTP-date 形态：未来时间 → 正数；过去时间 → 0
 	future := time.Now().Add(90 * time.Second).UTC().Format(http.TimeFormat)
-	if got := parseRetryAfter(future); got <= 0 {
-		t.Fatalf("未来 date 应为正: %v", got)
+	if got, ok := ParseRetryAfter(future, time.Now()); !ok || got <= 0 {
+		t.Fatalf("未来 date 应为正: %v ok=%v", got, ok)
 	}
-	if got := parseRetryAfter(time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat)); got != 0 {
-		t.Fatalf("过去 date 应为 0: %v", got)
+	if got, ok := ParseRetryAfter(time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat), time.Now()); !ok || got != 0 {
+		t.Fatalf("过去 date 应为 0: %v ok=%v", got, ok)
 	}
 }
 
@@ -222,21 +223,5 @@ func TestParseRetryAfterPresence(t *testing.T) {
 				t.Fatalf("ParseRetryAfter(%q) = %v, want %v", tt.value, got, tt.want)
 			}
 		})
-	}
-}
-
-// TestParseRetryAfterLegacyWrapper 旧入口（时长-only）继续兼容：0/负值/缺失
-// 都映射为 0，未来 date 为正；present 语义只在 ParseRetryAfter 暴露。
-func TestParseRetryAfterLegacyWrapper(t *testing.T) {
-	now := time.Now()
-	if got := parseRetryAfter("0"); got != 0 {
-		t.Fatalf(`parseRetryAfter("0") = %v, want 0`, got)
-	}
-	if got := parseRetryAfter("-1"); got != 0 {
-		t.Fatalf(`parseRetryAfter("-1") = %v, want 0`, got)
-	}
-	future := now.Add(time.Minute).Format(http.TimeFormat)
-	if got := parseRetryAfter(future); got <= 0 {
-		t.Fatalf("parseRetryAfter(future) = %v, want > 0", got)
 	}
 }

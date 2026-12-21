@@ -1,10 +1,9 @@
 // Package sse 提供 SSE（Server-Sent Events）的游标回放内核与 net/http
 // 应答器：游标窗口回放 + 「订阅先于回放」按事件 ID 去重 + 心跳注释帧。
-// 传输无关的 [ParseCursor]/[Cursor]/[ReplaySince]（ctx 感知形态
-// [ReplaySinceCtx]）是内核导出面，任何传输的响应端都可组合复用；
-// [Responder] 是 net/http 的薄适配（响应头四件套 + 写帧 + 心跳），宿主只
-// 注入取数与广播两处业务差异（[ReplayFunc]/[ReplayFuncCtx] 取游标窗口、
-// [Source] 供实时帧）。消费侧另有对偶面（[ParseFrame]/[FrameReader] 解析
+// 传输无关的 [ParseCursor]/[Cursor]/[ReplaySince] 是内核导出面，任何传输的
+// 响应端都可组合复用；[Responder] 是 net/http 的薄适配（响应头四件套 +
+// 写帧 + 心跳），宿主只注入取数与广播两处业务差异（[ReplayFunc] 取游标
+// 窗口、[Source] 供实时帧）。消费侧另有对偶面（[ParseFrame]/[FrameReader] 解析
 // 客户端收到的帧、[ClientCursor]/[AheadOf] 给出去重判据）——服务端与客户端
 // 两侧口径同源。stdlib-only（pkg 零第三方依赖红线）。
 //
@@ -72,19 +71,19 @@
 //
 // # 传输无关内核（任何响应端必须遵循的装配纪律）
 //
-// [ParseCursor]、[Cursor]、[ReplaySince]/[ReplaySinceCtx] 把游标判定与
+// [ParseCursor]、[Cursor]、[ReplaySince] 把游标判定与
 // 回放/去重语义从 net/http 中解耦出来。**任何传输的响应端**（net/http、
 // Hertz、WebSocket 网关等）都应遵循同一纪律，且不得另写一套：
 //
 //  1. **先订阅、再按游标回放**：游标头经 [ParseCursor] 解析（空 = 0 从
 //     头、非法 = 400），然后先 [Source.Subscribe] 建立实时面，再调用
-//     [ReplaySinceCtx]（无 ctx 场景可用 [ReplaySince]）取窗口——顺序反了
+//     [ReplaySince] 取窗口——顺序反了
 //     会留下丢帧缝隙；
 //  2. **按 Event.ID 去重**：回放事件先写；实时帧一律经 [Cursor.Accept]
 //     判定，`ID <= 已回放最大 ID` 的帧（含 ID=0 哨兵）跳过（订阅/回放
 //     重叠与同 ID 重复广播都只写一次）；
-//  3. 事件 ID 必须由宿主从 1 开始单调递增分配，[ReplayFunc]/
-//     [ReplayFuncCtx] 按 ID 升序返回。
+//  3. 事件 ID 必须由宿主从 1 开始单调递增分配，[ReplayFunc]
+//     按 ID 升序返回。
 //
 // 骨架（传输层只替换 write 与心跳）：
 //
@@ -92,7 +91,7 @@
 //	if !ok { /* 400 */ }
 //	live, cancel := src.Subscribe()
 //	defer cancel()
-//	backlog, cursor := sse.ReplaySinceCtx(req.Context(), after, replay)
+//	backlog, cursor := sse.ReplaySince(req.Context(), after, replay)
 //	for _, e := range backlog { write(e) }
 //	for e := range live {
 //	    if cursor.Accept(e) { write(e) }
@@ -124,7 +123,7 @@
 //	replay := func(ctx context.Context, after uint64) []sse.Event { // 取数面：宿主 DB
 //	    return db.EventsAfter(ctx, after) // 客户端断开时 ctx 取消，查询随之中止
 //	}
-//	mux.Handle("/events", sse.NewResponderCtx(hub, replay))
+//	mux.Handle("/events", sse.NewResponder(hub, replay))
 //
 //	// 事件落库成功后广播实时面：
 //	hub.Emit(sse.Event{ID: next, Type: "run.step", Data: string(json)})

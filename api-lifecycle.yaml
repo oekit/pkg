@@ -62,8 +62,8 @@ packages:
   # ── Stable（30 个）：有真实下游 + 判据面已定型 ──
   - pkg: errors
     level: Stable
-    since: v0.61.0
-    reason: New/As/Is/Unwrap 与 stdlib 同型透传，下游哨兵/As 判定单 import 即可。实测消费方 33 个仓（864 处 import）——全矩阵最广的依赖面（yi-nology/goagent-kernel 一仓 287 处、yi-nology/goagent-runtime 105 处）。类型同一性红线必须可执行。
+    since: v0.86.0
+    reason: New/As/Is/Unwrap 与 stdlib 同型透传，下游哨兵/As 判定单 import 即可。实测消费方 33 个仓（864 处 import）——全矩阵最广的依赖面（yi-nology/goagent-kernel 一仓 287 处、yi-nology/goagent-runtime 105 处）。类型同一性红线必须可执行。v0.86.0 起 PanicError 增加 Task 字段（并发 Labeled 载体并入本类型；非空时 Error() 带 task=<Task>: 前缀）——全矩阵唯一 panic 载体的收编轮（concurrency/async 与 core/chain 的 PanicError 均为本类型别名），判据面自此版重启。
   - pkg: convert
     level: Stable
     since: v0.61.0
@@ -74,12 +74,12 @@ packages:
     reason: JSON 编解码门面，auditchain 的 Sha256Hex 等下游单源依赖它。实测消费方 11 个仓（33 处 import；yi-nology/bianque 10 处、yi-nology/goagent-kernel 8 处）。注意 v0.56.0 起五入口分族（float64 vs json.Number）——该轮 breaking 已完成对外公告，判据面此后冻结。
   - pkg: stringx
     level: Stable
-    since: v0.61.0
-    reason: 字符串工具集（trie 替换器 / Masker 正则脱敏），实测消费方 19 个仓（70 处 import）——消费面广度仅次于 errors。Masker 的「保留首尾各 ≤4 字符、不可复原」是脱敏语义承诺的一部分。
+    since: v0.86.0
+    reason: 字符串工具集（trie 替换器 / Masker 正则脱敏），实测消费方 19 个仓（70 处 import）——消费面广度仅次于 errors。Masker 的「保留首尾各 ≤4 字符、不可复原」是脱敏语义承诺的一部分。v0.86.0 BREAKING：删除与 stdlib/slicex 重复的历史特化函数 Contains/Filter/Remove/Union（迁移：slices.Contains / KeepFunc / slicex.Remove / slicex.Union），判据面自此版重启。
   - pkg: slicex
     level: Stable
-    since: v0.61.0
-    reason: 切片工具集，实测消费方 9 个仓（51 处 import；yi-nology/code-review-service 19 处、yi-nology/jumpserver-mgmt 10 处、yi-nology/goagent-kernel 8 处），判据面多年未变。
+    since: v0.86.0
+    reason: 切片工具集，实测消费方 9 个仓（51 处 import；yi-nology/code-review-service 19 处、yi-nology/jumpserver-mgmt 10 处、yi-nology/goagent-kernel 8 处），判据面多年未变。v0.86.0 BREAKING：删除历史兼容函数 First（谓词在前 + 裸零值返回脚枪；迁移：Find(s, fn) 的 slice-first + ok 位形态），判据面自此版重启。
   - pkg: mathx
     level: Stable
     since: v0.61.0
@@ -170,8 +170,8 @@ packages:
     reason: 目录 tar 传输三件套（Scan/Write/Extract + sha256 manifest），v0.42.0 起立包。Zip Slip 穿越条目「跳过并点名、绝不写 root 之外」是对外安全承诺，故不因消费面窄而降级其安全语义。v0.61.0 首版清单定级 Experimental（接口面等下游切换收口）；v0.61.5 起 yi-nology/jumpserver-exec（internal/repository/koko/transfer.go）与 yi-nology/git-ferry-core（executor/bundle.go）均已切本包并合入（jumpserver-exec#34）——接口面收口，转 Stable。
   - pkg: sse
     level: Stable
-    since: v0.61.5
-    reason: 游标回放应答器（订阅先于回放去重 + 心跳注释帧 + 慢消费者断流自愈），v0.49.0 起立包。v0.61.0 首版清单记「无下游消费方」有误——实测 oekit/hertz 的 SSE 端点（sse/responder.go、sse/sse.go）已复用本包（ParseCursor/ReplaySince/Cursor 自 v0.51.0 起为 hertz 导出），宿主接入已跑过一轮且判据面未再变，故转 Stable。
+    since: v0.86.0
+    reason: 游标回放应答器（订阅先于回放去重 + 心跳注释帧 + 慢消费者断流自愈），v0.49.0 起立包。v0.61.0 首版清单记「无下游消费方」有误——实测 oekit/hertz 的 SSE 端点（sse/responder.go、sse/sse.go）已复用本包（ParseCursor/ReplaySince/Cursor 自 v0.51.0 起为 hertz 导出），宿主接入已跑过一轮且判据面未再变，故转 Stable。v0.86.0 BREAKING：删除无 ctx 的兼容 API（ReplayFunc/NewResponder/ReplaySince），统一为 ctx 感知的唯一形态 ReplayFunc(ctx, after)/NewResponder/ReplaySince；判据面自此版重启。
   - pkg: webhook
     level: Stable
     since: v0.61.5
@@ -253,8 +253,8 @@ packages:
     reason: 按键单调序号闸 + 在途精确回滚原语（收编自 yi-nology/goagent-kernel#664 的 checkpoint.SeqGate——机制单源上提；收编只做「编排键 RunID → 键」「快照 → (键, 序号)」的泛化；⚠️ 判定语义**已按 kernel#724（P0）修正**——已落库地板与在途集分作两格（committed/inflight）并新增 Commit 出口（回滚永不跌破已落库地板、成功序号可离场），既有用例整体随迁且**地板语义逐条对齐**，下游改指后编排语义零回归）。消费方为零（kernel 侧改指随本版落地），按「消费方为零一律 Experimental」纪律先不定 Stable 承诺；键口径为字符串（非字符串标识由调用方归一），需要类型化键时再议 additive 扩展。
   - pkg: procfs
     level: Experimental
-    since: v0.83.0
-    reason: /proc 读取/解析原语（Linux PSI pressure、进程 stat/status + 跨平台 label k=v / key: value 行解析），v0.83.0 起立包（pkg#795）。新包消费方为零（manage-agent 待接入），接口面尚未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律先不定 Stable 承诺。
+    since: v0.86.0
+    reason: /proc 读取/解析原语（Linux PSI pressure、进程 stat/status + 跨平台 label k=v / key: value 行解析），v0.83.0 起立包（pkg#795）。新包消费方为零（manage-agent 待接入），接口面尚未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律先不定 Stable 承诺。v0.86.0：删除 avg_total 旧别名键（只认真实内核字段 total），旧键名按未知字段拒绝。
   - pkg: kv
     level: Experimental
     since: v0.85.0
