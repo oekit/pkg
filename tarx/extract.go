@@ -96,6 +96,17 @@ func Extract(r io.Reader, root string, opts ...ExtractOption) (Stats, error) {
 			st.skip(name)
 			continue
 		}
+		// 清洗后落点就是 root 本身的条目：目录条目（`.`）视作 root 本身
+		// 不计数；其余类型（尤其是开启链接语义后的 symlink `.`）一律拒收
+		// ——否则 extractSymlink 会 Remove 空 root 再原地建链接，把解包根
+		// 目录本身替换掉（空 root 时 os.Remove 会成功）。
+		if target == root {
+			if hdr.Typeflag == tar.TypeDir {
+				continue // root 本身的 `.` 条目：无需建、不计入
+			}
+			st.skip(name)
+			continue
+		}
 		// 目标目录既有 symlink 链检查（#417）：root 之下任何一段是 symlink
 		// 即拒收（文件与目录条目同判——MkdirAll 同样沿链接解析写穿）。
 		if _, blocked := symlinkInChain(root, target); blocked {
@@ -104,18 +115,11 @@ func Extract(r io.Reader, root string, opts ...ExtractOption) (Stats, error) {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if target == root {
-				continue // root 本身的 `.` 条目：无需建、不计入
-			}
 			if err := os.MkdirAll(target, fs.FileMode(hdr.Mode)&os.ModePerm); err != nil {
 				return st, err
 			}
 			st.Dirs++
 		case tar.TypeReg:
-			if target == root {
-				st.skip(name) // 名字清洗后指向 root 本身的文件条目：怪异，拒收
-				continue
-			}
 			if err := extractFile(tr, target, fs.FileMode(hdr.Mode)&os.ModePerm, &st); err != nil {
 				return st, err
 			}

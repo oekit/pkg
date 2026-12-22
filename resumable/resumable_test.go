@@ -730,7 +730,17 @@ func TestMemSessionStoreReleaseAndAbandon(t *testing.T) {
 	if won, _ := st.ClaimForMerge(ctx, "a"); !won {
 		t.Errorf("回滚后应可再抢占")
 	}
-	if err := st.Abandon(ctx, "a"); err != nil { // 合并态可中止（store 面放行，Manager 面把关）
+	// 合并态不可中止：Abandon 必须原子拒绝（ErrMergeInProgress），状态不被改。
+	if err := st.Abandon(ctx, "a"); !errors.Is(err, ErrMergeInProgress) {
+		t.Errorf("合并态 Abandon err = %v, want ErrMergeInProgress", err)
+	}
+	if got, err := st.Get(ctx, "a"); err != nil || got.Status != StatusMerging {
+		t.Errorf("被拒后状态应保持 Merging，got %v (%v)", got, err)
+	}
+	if err := st.ReleaseClaim(ctx, "a"); err != nil {
+		t.Fatalf("ReleaseClaim = %v", err)
+	}
+	if err := st.Abandon(ctx, "a"); err != nil { // 回滚回收片态后可中止
 		t.Errorf("Abandon = %v", err)
 	}
 	if err := st.Abandon(ctx, "a"); err != nil { // 幂等
@@ -890,5 +900,117 @@ func TestComplete_OverflowSizeFailsLoudly(t *testing.T) {
 	}
 	if mergeCalled {
 		t.Fatal("缺片会话不得进 merge")
+	}
+}
+
+// abortRaceStore 在 Abandon 进入前插入同步点：制造「Manager.Abort 已读到
+// Uploading → Complete 抢先 ClaimForMerge 进入合并 → Abort 才调 Abandon」
+// 的确定性交错。
+type abortRaceStore struct {
+	*MemSessionStore
+	beforeAbandon func()
+}
+
+func (s *abortRaceStore) Abandon(ctx context.Context, id string) error {
+	if s.beforeAbandon != nil {
+		s.beforeAbandon()
+	}
+	return s.MemSessionStore.Abandon(ctx, id)
+}
+
+// TestAbortVsMergeRaceKeepsChunks 回归：Abort 与 Complete 非原子竞态下，
+// Abort 不得把合并中的会话打到 Aborted 并删掉正在被合并读取的分片。
+// 修复后 Abandon 原子拒绝 Merging（ErrMergeInProgress），Complete 正常合并。
+func TestAbortVsMergeRaceKeepsChunks(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemSessionStore()
+	chunks := NewMemChunkStore()
+	abortInHook := make(chan struct{})
+	allowAbandon := make(chan struct{})
+	mergeEntered := make(chan struct{})
+	allowMerge := make(chan struct{})
+	store := &abortRaceStore{MemSessionStore: mem}
+	store.beforeAbandon = func() {
+		close(abortInHook)
+		<-allowAbandon
+	}
+	m := NewManager(store, chunks)
+
+	s := initSession(t, m) // 10 字节 / 4 字节片 ⇒ 3 片（4/4/2）
+	fillAll(t, m, s.ID)
+
+	abortErrCh := make(chan error, 1)
+	go func() { abortErrCh <- m.Abort(ctx, s.ID, "u1") }()
+	<-abortInHook // Abort 已读完状态（Uploading），停在 Abandon 前
+
+	// Complete 抢先从 Uploading 进入 Merging 并卡在 merge 回调里。
+	var merged strings.Builder
+	mergeDone := make(chan error, 1)
+	go func() {
+		mergeDone <- m.Complete(ctx, s.ID, func(_ context.Context, _ *Session, r io.Reader) error {
+			close(mergeEntered)
+			<-allowMerge
+			b, err := io.ReadAll(r)
+			if err != nil {
+				return err
+			}
+			_, _ = merged.Write(b)
+			return nil
+		})
+	}()
+	<-mergeEntered // 合并赢家已进 Merging 且正待读取分片
+
+	close(allowAbandon) // 放行 Abort 的 Abandon：必须原子拒绝合并态
+	abortErr := <-abortErrCh
+	if !errors.Is(abortErr, ErrMergeInProgress) {
+		t.Fatalf("竞态下 Abort err = %v, want ErrMergeInProgress", abortErr)
+	}
+	// 合并中的分片必须还在（旧实现会在这里已被 DeletePrefix 删掉）。
+	if size, err := chunks.Stat(ctx, s.ID, 0); err != nil || size != 4 {
+		t.Fatalf("Abort 失败后分片 0 应仍在，got size=%d err=%v", size, err)
+	}
+
+	close(allowMerge)
+	if err := <-mergeDone; err != nil {
+		t.Fatalf("Complete 应正常合并，got %v", err)
+	}
+	if merged.String() != "AAAABBBBcc" {
+		t.Fatalf("合并内容 = %q, want AAAABBBBcc（分片不得被 Abort 删掉）", merged.String())
+	}
+	_, _, st, err := m.ListParts(ctx, s.ID)
+	if err != nil || st != StatusDone {
+		t.Fatalf("合并完成后状态应为 done，got %v (%v)", st, err)
+	}
+	// Complete 收尾清分片。
+	if _, err := chunks.Stat(ctx, s.ID, 0); !errors.Is(err, ErrChunkNotFound) {
+		t.Fatalf("完成后分片应被 Complete 清理，got %v", err)
+	}
+}
+
+// TestSweepStaleMergingSession 合并卡死的过期会话仍由 Sweep 收口：Abandon
+// 拒绝 Merging 后，Sweep 按失活管理性直接删记录与分片。
+func TestSweepStaleMergingSession(t *testing.T) {
+	ctx := context.Background()
+	m, sessions, chunks := newTestManager()
+	s := initSession(t, m)
+	if err := m.PutChunk(ctx, s.ID, 0, strings.NewReader("AAAA"), 4); err != nil {
+		t.Fatal(err)
+	}
+	if won, err := sessions.ClaimForMerge(ctx, s.ID); err != nil || !won {
+		t.Fatalf("ClaimForMerge = %v %v", won, err)
+	}
+	sessions.mu.Lock()
+	sessions.sessions[s.ID].sess.UpdatedAt = time.Now().Add(-48 * time.Hour)
+	sessions.mu.Unlock()
+
+	n, err := m.Sweep(ctx, 24*time.Hour)
+	if err != nil || n != 1 {
+		t.Fatalf("Sweep 过期合并态会话 = (%d, %v), want (1, nil)", n, err)
+	}
+	if _, err := sessions.Get(ctx, s.ID); !errors.Is(err, ErrSessionNotFound) {
+		t.Errorf("过期合并态会话仍在: %v", err)
+	}
+	if _, err := chunks.Stat(ctx, s.ID, 0); !errors.Is(err, ErrChunkNotFound) {
+		t.Errorf("过期合并态会话分片仍在: %v", err)
 	}
 }

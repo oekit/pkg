@@ -381,11 +381,12 @@ type Generation uint64
 // 实现契约：
 //
 //   - GenerationSnapshot 返回 key 当前世代快照。世代由实现的一切写路径
-//     （Set/SetWithTTL/SetNX/Del/DelBatch/回填）单调推进——捕获之后该 key
-//     发生过任何写，快照即过期（判等必败）。从未写过的 key 快照为 0 值
-//     Generation（合法：捕获 0 后 key 仍无任何写 ⇒ 写入放行）；快照失败
-//     （远端实现可能的 IO 错误）返回 error，调用方应放弃本次受守卫的回填
-//     （宁缺不错：不写比写旧值安全，下次读重新回源自愈）；
+//     （Set/SetWithTTL/SetNX/Del/DelBatch/回填）与 Clear 单调推进——捕获之后
+//     该 key 发生过任何写/清空，快照即过期（判等必败）。从未写过且未清空的
+//     key 快照为 0 值 Generation（合法：捕获 0 后 key 仍无任何写 ⇒ 写入放行；
+//     Clear 后空键快照变为非 0 的当前清空世代令牌，使旧 0 快照失效）；快照
+//     失败（远端实现可能的 IO 错误）返回 error，调用方应放弃本次受守卫的
+//     回填（宁缺不错：不写比写旧值安全，下次读重新回源自愈）；
 //   - SetIfUnchanged 世代与快照相等时按实现默认 TTL 写入（与 Set 同口径）
 //     并推进世代，返回 (true, nil)；不相等时是**纯无操作**（不写、不动
 //     TTL、不动淘汰顺序），返回 (false, nil)；

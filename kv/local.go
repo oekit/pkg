@@ -199,11 +199,19 @@ func (s *LocalStore) sweepExpiredLocked() int {
 // 尾端（最久未访问）逐个淘汰，直到 len < max。无上限（max<=0 即未配
 // WithMaxEntries）时是 no-op——缺省写路径不做全表过期扫描，过期回收交给
 // 读路径惰性判定与后台清扫。
-func (s *LocalStore) evictLocked(max int) {
+//
+// incoming 是本次即将写入的 key：已存在的 key 覆写/续写不增加条目数，绝不
+// 触发淘汰（否则满容量下覆盖已有 key 会把无关的 LRU 尾端 key 错误踢掉）。
+// 过期条目先被 sweepExpiredLocked 回收；若 incoming 恰好过期被回收，则按
+// 新增 key 正常腾位。
+func (s *LocalStore) evictLocked(max int, incoming string) {
 	if max <= 0 {
 		return
 	}
 	s.sweepExpiredLocked()
+	if _, exists := s.keys[incoming]; exists {
+		return
+	}
 	for len(s.keys) >= max {
 		el := s.lru.Back()
 		if el == nil {
@@ -265,7 +273,7 @@ func (s *LocalStore) SetString(_ context.Context, key, value string, ttl time.Du
 			return ErrWrongType
 		}
 	}
-	s.evictLocked(s.maxEn)
+	s.evictLocked(s.maxEn, key)
 	e := &kvEntry{key: key, kind: stringKind, value: value}
 	if ttl > 0 {
 		e.expireAt = now.Add(ttl)
@@ -344,7 +352,7 @@ func (s *LocalStore) HSet(_ context.Context, key, field, value string) error {
 			return ErrWrongType
 		}
 	}
-	s.evictLocked(s.maxEn)
+	s.evictLocked(s.maxEn, key)
 	if el, ok := s.keys[key]; ok {
 		if e := el.Value.(*kvEntry); e.expired(now) {
 			// 复活路径：过期条目原地替换为全新 hash。

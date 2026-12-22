@@ -338,3 +338,48 @@ func TestScanSymlinkOption(t *testing.T) {
 		t.Fatalf("预扫与写侧口径不一致：scan=%+v write=%+v", st2, ws)
 	}
 }
+
+// TestSymlinkRootTargetRejected 回归：条目名清洗后落点就是 root 本身
+// （Name="."）的 symlink 不得删除/替换解包根目录。空 root 上新版
+// extractSymlink 会先 os.Remove(root) 再 os.Symlink 到 root，根目录被替换
+// 成链接（或解包后根目录不再是目录）——必须拒收并计数。
+func TestSymlinkRootTargetRejected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows 无符号链接语义")
+	}
+	for _, name := range []string{".", "./", "sub/.."} {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		hdr := &tar.Header{
+			Typeflag: tar.TypeSymlink,
+			Name:     name,
+			Linkname: ".",
+			Mode:     0o777,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		out := t.TempDir() // 空目录 root
+		st, err := Extract(bytes.NewReader(buf.Bytes()), out, WithSymlinkExtract())
+		if err != nil {
+			t.Fatalf("name=%q Extract: %v", name, err)
+		}
+		if st.Skipped != 1 {
+			t.Fatalf("name=%q: 指向 root 本身的链接应被跳过（Skipped=1），实为 %d", name, st.Skipped)
+		}
+		if st.Symlinks != 0 {
+			t.Fatalf("name=%q: 指向 root 本身的链接不应落地（Symlinks=0），实为 %d", name, st.Symlinks)
+		}
+		fi, err := os.Lstat(out)
+		if err != nil {
+			t.Fatalf("name=%q: root 不应被删除: %v", name, err)
+		}
+		if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("name=%q: root 应保持目录，实为 mode=%v", name, fi.Mode())
+		}
+	}
+}

@@ -242,19 +242,31 @@ func (c *LocalCache[T]) load(ctx context.Context, key string, spec loadSpec[T], 
 	return val, nil
 }
 
+// currentGenLocked 读取 key 的当前世代令牌（调用方需持锁）。
+// 空条目（从未写过/墓碑已被压缩）映射到当前 Clear 世代令牌：初始为 0，
+// Clear 之后为非 0 且每次 Clear 都变——「捕获 0 → Clear → 复查」由此可辨。
+func (c *LocalCache[T]) currentGenLocked(key string) uint64 {
+	if g := c.gens[key]; g != 0 {
+		return g
+	}
+	return c.clearEpoch
+}
+
 // generation 读取 key 的当前世代（#200）。
-// 世代由写路径推进（见 bumpGen）；从未写过的 key 世代为 0。
+// 世代由写路径推进（见 bumpGen）；从未写过的 key 初始世代为 0，Clear 后
+// 为当前 Clear 世代令牌。
 func (c *LocalCache[T]) generation(key string) uint64 {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.gens[key]
+	return c.currentGenLocked(key)
 }
 
 // GenerationSnapshot 捕获 key 当前世代快照（InvalidationGuard 能力实现，
 // 2026-12-02 第七轮审计·数据族 条目 1——#200 世代机制的导出形态，供组合层
 // 如 data/twolevel 的 L1 回填经类型断言探测选用）。
-// 世代由一切写路径推进（见 bumpGen）；从未写过的 key 快照为 0 值 Generation。
-// 内存实现恒返回 nil error。
+// 世代由一切写路径推进（见 bumpGen）；从未写过的 key 初始快照为 0 值
+// Generation，Clear 之后空键快照为当前 Clear 世代令牌（非 0，使 Clear 前
+// 捕获的 0 同样失效）。内存实现恒返回 nil error。
 func (c *LocalCache[T]) GenerationSnapshot(ctx context.Context, key string) (Generation, error) {
 	return Generation(c.generation(key)), nil
 }
@@ -321,7 +333,7 @@ func (c *LocalCache[T]) writeNullEntryLocked(key string, ttl time.Duration) {
 func (c *LocalCache[T]) setWithTTLIfGen(key string, value *T, ttl time.Duration, gen uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gens[key] != gen {
+	if c.currentGenLocked(key) != gen {
 		return false
 	}
 	c.writeEntryLocked(key, value, ttl)
@@ -335,7 +347,7 @@ func (c *LocalCache[T]) setWithTTLIfGen(key string, value *T, ttl time.Duration,
 func (c *LocalCache[T]) setNullMarkerIfGen(key string, ttl time.Duration, gen uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gens[key] != gen {
+	if c.currentGenLocked(key) != gen {
 		return false
 	}
 	c.writeNullEntryLocked(key, ttl)

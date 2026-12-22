@@ -157,8 +157,11 @@ func (m *MemSessionStore) Finish(ctx context.Context, id string) error {
 	return nil
 }
 
-// Abandon 中止：非终态 → [StatusAborted]；[StatusAborted] 幂等；
-// [StatusDone] 不可中止（报错）。
+// Abandon 中止：仅 [StatusUploading] → [StatusAborted]；[StatusAborted] 幂等；
+// [StatusDone] 不可中止（[ErrSessionDone]）；[StatusMerging] 不可中止
+// （[ErrMergeInProgress]）——状态判定与迁移在同一互斥区间内原子完成，
+// 与 Complete 的 ClaimForMerge 竞态时至多一方成功：合并赢家的分片绝不会
+// 被并发的 Abort/Abandon 删掉。
 func (m *MemSessionStore) Abandon(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -171,6 +174,8 @@ func (m *MemSessionStore) Abandon(ctx context.Context, id string) error {
 		return ErrSessionDone
 	case StatusAborted:
 		return nil
+	case StatusMerging:
+		return ErrMergeInProgress
 	}
 	st.sess.Status = StatusAborted
 	st.sess.UpdatedAt = time.Now()

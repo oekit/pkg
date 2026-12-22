@@ -151,3 +151,50 @@ func TestLocalClose(t *testing.T) {
 		t.Fatalf("Close 后 Expire 应 ErrClosed, got ok=%v err=%v", ok, err)
 	}
 }
+
+// TestLocalMaxEntriesOverwriteNoEviction 回归：容量满时覆盖已有 key 不得
+// 误淘汰无关 key（此前 evictLocked 先执行、且按 len>=max 驱逐，覆盖也会踢
+// 掉 LRU 尾端）。SetString 与 HSet 两条写路径同判。
+func TestLocalMaxEntriesOverwriteNoEviction(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("SetString", func(t *testing.T) {
+		ls := NewLocalStore(WithNoSweep(), WithMaxEntries(2))
+		t.Cleanup(func() { _ = ls.Close(ctx) })
+		if err := ls.SetString(ctx, "A", "a", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := ls.SetString(ctx, "B", "b1", 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := ls.SetString(ctx, "B", "b2", 0); err != nil {
+			t.Fatal(err)
+		}
+		if v, found, err := ls.GetString(ctx, "A"); err != nil || !found || v != "a" {
+			t.Fatalf("覆盖 B 不应淘汰 A: got (%q, %v, %v)", v, found, err)
+		}
+		if v, found, err := ls.GetString(ctx, "B"); err != nil || !found || v != "b2" {
+			t.Fatalf("B 应更新为 b2: got (%q, %v, %v)", v, found, err)
+		}
+	})
+
+	t.Run("HSet", func(t *testing.T) {
+		ls := NewLocalStore(WithNoSweep(), WithMaxEntries(2))
+		t.Cleanup(func() { _ = ls.Close(ctx) })
+		if err := ls.HSet(ctx, "A", "f", "a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ls.HSet(ctx, "B", "f", "b1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ls.HSet(ctx, "B", "f", "b2"); err != nil {
+			t.Fatal(err)
+		}
+		if v, found, err := ls.HGetString(ctx, "A", "f"); err != nil || !found || v != "a" {
+			t.Fatalf("覆盖 B 不应淘汰 A: got (%q, %v, %v)", v, found, err)
+		}
+		if v, found, err := ls.HGetString(ctx, "B", "f"); err != nil || !found || v != "b2" {
+			t.Fatalf("B.f 应更新为 b2: got (%q, %v, %v)", v, found, err)
+		}
+	})
+}

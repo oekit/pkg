@@ -171,6 +171,13 @@ type LocalCache[T any] struct {
 	// 在途计数闸住（捕获世代前登记，压缩在写锁内检查）。
 	genSeq atomic.Uint64
 	gens   map[string]uint64
+	// clearEpoch 是 Clear 世代令牌（0 = 尚未 Clear；每次 Clear 取 genSeq 的
+	// 新值）：从未写入的 key 在 gens 里没有条目（世代 0），若只用 gens 判等，
+	// Clear 重置 gens 后「Source 前捕获 0、Clear 后回填复查仍见 0」会误判未
+	// 失效——在途回源的旧值被灌回清空后的缓存。currentGenLocked 把空条目映射
+	// 到当前 clearEpoch，Clear 后必与旧捕获值（0 或旧令牌）不等。令牌与
+	// bumpGen 同源 genSeq 单调分配，永不碰撞。
+	clearEpoch uint64
 
 	// loading 是在途回源计数（#396 墓碑压缩的安全闸）：捕获世代前 Add(1)、
 	// 回填复查后 Add(-1)（load 的 defer 覆盖回源全程）。压缩在写锁内读它
@@ -618,9 +625,10 @@ func (c *LocalCache[T]) Stats() Stats {
 // 编译期能力契约：LocalCache 具备观测计数能力（pkg#76）。
 var _ StatsProvider = (*LocalCache[int])(nil)
 
-// Clear 清空缓存。世代表一并重置（#200）：捕获过旧世代（>0）的在途回源
-// 复查时不相等 ⇒ 放弃回填；从未写过的 key 世代本就是 0，不受影响。
-// genSeq 不重置——序列单调递增保证 Clear 之后的新世代不与旧捕获值碰撞。
+// Clear 清空缓存。世代表一并重置并推进 clearEpoch（#200）：捕获过旧世代
+// 的在途回源复查时不再相等 ⇒ 放弃回填——包括「从未写过的 key 捕获 0」的
+// 形态（空 gens 条目映射到新 clearEpoch，非 0 即失效）。genSeq 不重置——
+// 序列单调递增保证 Clear 之后的新世代/新 Clear 令牌不与旧捕获值碰撞。
 func (c *LocalCache[T]) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -628,6 +636,10 @@ func (c *LocalCache[T]) Clear() {
 	c.order.Init()
 	c.orderIdx = make(map[string]*list.Element)
 	c.gens = make(map[string]uint64)
+	// 分配新的 Clear 世代令牌：清空 gens 后，从未写入的 key 在 gens 里仍
+	// 查不到（旧实现会让「捕获 0 → Clear → 复查见 0」误判未失效）；空条目
+	// 映射到当前 clearEpoch 后，Clear 前捕获的 0 在 Clear 后必不再相等。
+	c.clearEpoch = c.genSeq.Add(1)
 }
 
 // evictOldest 淘汰最旧的条目（调用者需持有锁）。
