@@ -2,7 +2,6 @@ package pagination
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/oekit/pkg/contextx"
 	pkgerrors "github.com/oekit/pkg/errors"
@@ -71,34 +70,30 @@ func Walk[T any](ctx context.Context, pageSize int, fetch func(ctx context.Conte
 	}
 
 	var all []T
-	var prev []T
-	for page := 1; ; page++ {
-		if page > MaxWalkPages {
-			return nil, pkgerrors.Wrap(ErrTooManyPages, "pagination.Walk", "pages", page-1, "page_size", pageSize)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, pkgerrors.Wrap(err, "pagination.Walk ctx", "page", page)
-		}
-
-		items, err := fetch(ctx, page)
-		if err != nil {
-			return nil, pkgerrors.Wrap(err, "pagination.Walk fetch", "page", page, "page_size", pageSize)
-		}
-		// 伪翻页（无进展）检测（#285）：同页重复 = 列表已到尾（首页即
-		// 全量），返回已收集数据优于整体报错；重复页不再拼接（不产出重复条目）
-		if page > 1 && reflect.DeepEqual(items, prev) {
-			return all, nil
-		}
-		// 快照（#285/#318）：与 fetch 缓冲脱钩——聚合条目与上一页基准都必须
-		// 独立于 fetch 的切片，池化 fetch 原地覆写时浅拷贝会让「已收集数据」
-		// 变成下一页的内容（页 1 槽位、页 2 内容）。
-		snap := pageSnapshot(items)
-		if len(items) > 0 {
-			all = append(all, snap...)
-		}
-		if len(items) < pageSize {
-			return all, nil
-		}
-		prev = append(prev[:0], snap...)
+	err := walkPages(pageWalkConfig[T]{
+		ctx:      ctx,
+		op:       "Walk",
+		pageSize: pageSize,
+		maxPages: MaxWalkPages,
+		fetch:    fetch,
+		wrapFetch: func(err error, page int) error {
+			return pkgerrors.Wrap(err, "pagination.Walk fetch", "page", page, "page_size", pageSize)
+		},
+		visit: func(_ int, items, snap []T) bool {
+			// 快照（#285/#318）：与 fetch 缓冲脱钩——聚合条目与上一页基准都
+			// 必须独立于 fetch 的切片，池化 fetch 原地覆写时浅拷贝会让
+			// 「已收集数据」变成下一页的内容（页 1 槽位、页 2 内容）。
+			if len(items) > 0 {
+				all = append(all, snap...)
+			}
+			return false
+		},
+		exhausted: func() error {
+			return pkgerrors.Wrap(ErrTooManyPages, "pagination.Walk", "pages", MaxWalkPages, "page_size", pageSize)
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
+	return all, nil
 }

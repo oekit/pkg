@@ -24,6 +24,13 @@
 //     已过期 key 计 0（惰性过期口径）；
 //   - Expire ttl<=0 ⇒ 立即删除返回 true。
 //
+// # LocalStore 生命周期
+//
+// [LocalStore.Close] 遵循仓内组件生命周期硬规则：`Close(ctx) error` +
+// sync.Once 幂等。Close 停止后台清扫、清空全部条目并关闭实例；关闭后的
+// Store 操作一律返回 [ErrClosed]（不静默继续以内存态运行），需要继续使用
+// 请重新构造实例。
+//
 // # 与 pkg/cache 的分工
 //
 // cache 是「算出来的值 + 刷新函数」的缓存面（CacheAside/SingleFlight/

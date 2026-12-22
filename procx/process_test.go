@@ -14,7 +14,7 @@ import (
 // argument injection 面，必须 fail-fast（可执行名来自装配配置，越界即配置错误）。
 func TestExecCLIRejectsOptionBinary(t *testing.T) {
 	_, err := execCLI(context.Background(), "", []string{"-evil", "x"}, nil,
-		time.Second, func(string) {}, 0, nil)
+		time.Second, killGrace, func(string) {}, 0, nil)
 	if err == nil || !strings.Contains(err.Error(), "非法可执行名") {
 		t.Fatalf("argv[0] 以 - 开头应被拒绝: %v", err)
 	}
@@ -152,5 +152,21 @@ func TestRunLeaderExitsWithDaemonGrandchild(t *testing.T) {
 	}
 	if runRes.ExitCode != 0 {
 		t.Fatalf("exit code = %d（成功退出应为 0）", runRes.ExitCode)
+	}
+}
+
+// TestRunDetailedNegativeGraceRejected Grace 负数非法：fail-fast 返回 error，
+// 不启动子进程（与 WithGrace 构造期 panic 同判据，RunDetailed 以 error 形态
+// 上抛——RunRequest 是数据不是选项构造点）。
+func TestRunDetailedNegativeGraceRejected(t *testing.T) {
+	res, err := RunDetailed(context.Background(), RunRequest{
+		Argv:  []string{"true"},
+		Grace: -time.Second,
+	})
+	if err == nil {
+		t.Fatal("负 Grace 应被拒绝")
+	}
+	if res.ExitCode != -1 {
+		t.Fatalf("未执行应返回 ExitCode=-1, got %d", res.ExitCode)
 	}
 }

@@ -151,9 +151,9 @@ func indexOf(s, sub string) int {
 	return -1
 }
 
-// ===== #743 白名单严格档 =====
+// ===== #743 白名单严格校验（唯一口径）=====
 
-func TestResolveWhitelistFromStrict(t *testing.T) {
+func TestResolveWhitelistFrom_Validation(t *testing.T) {
 	environ := []string{"HOST_VAR=host-value", "OTHER=x"}
 
 	cases := []struct {
@@ -172,7 +172,7 @@ func TestResolveWhitelistFromStrict(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ResolveWhitelistFromStrict(environ, tc.entries)
+			got, err := ResolveWhitelistFrom(environ, tc.entries)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("期望报错但得到 %v", got)
@@ -183,7 +183,7 @@ func TestResolveWhitelistFromStrict(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("ResolveWhitelistFromStrict 报错: %v", err)
+				t.Fatalf("ResolveWhitelistFrom 报错: %v", err)
 			}
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
@@ -197,26 +197,10 @@ func TestResolveWhitelistFromStrict(t *testing.T) {
 	}
 }
 
-// 非严格档行为不变（存量调用方兼容面）——严格档是**新增**能力，
-// 不是把旧行为改掉。
-func TestResolveWhitelist_LenientUnchanged(t *testing.T) {
-	environ := []string{"HOST_VAR=host-value"}
-	got := ResolveWhitelistFrom(environ, []string{"=1", "HOST_VAR"})
-	want := []string{"=1", "HOST_VAR=host-value"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	}
-}
-
 // 错误文案只报序号不携值。
-func TestResolveWhitelistFromStrict_ErrorDoesNotLeakValue(t *testing.T) {
+func TestResolveWhitelistFrom_ErrorDoesNotLeakValue(t *testing.T) {
 	// 空键条目非法（键缺失），错误只报序号——值不得出现在文案里。
-	_, err := ResolveWhitelistFromStrict(nil, []string{"=super-secret-value"})
+	_, err := ResolveWhitelistFrom(nil, []string{"=super-secret-value"})
 	if err == nil {
 		t.Fatal("期望报错")
 	}
@@ -228,7 +212,7 @@ func TestResolveWhitelistFromStrict_ErrorDoesNotLeakValue(t *testing.T) {
 // 裸键条目也过键名形态校验（#778 P2-5 反向测试）：issue 复现里
 // host 的畸形键（"=v"、" KEY=x"）经裸键条目（""、" KEY"）原样中转进
 // 输出——空键/首尾空白键正是严格档要堵的后门，两条入口必须同判据。
-func TestResolveWhitelistFromStrict_裸键形态校验(t *testing.T) {
+func TestResolveWhitelistFrom_裸键形态校验(t *testing.T) {
 	// issue 复现现场：宿主环境表带畸形键。
 	environ := []string{"=v", " KEY=x", "HOST_VAR=host-value"}
 	bad := [][]string{
@@ -241,7 +225,7 @@ func TestResolveWhitelistFromStrict_裸键形态校验(t *testing.T) {
 		{"=v", " KEY=x"}, // issue 点名的 K=V 两条
 	}
 	for _, entries := range bad {
-		got, err := ResolveWhitelistFromStrict(environ, entries)
+		got, err := ResolveWhitelistFrom(environ, entries)
 		if err == nil {
 			t.Fatalf("条目 %q 应被拒，得到 %v", entries, got)
 		}
@@ -251,32 +235,23 @@ func TestResolveWhitelistFromStrict_裸键形态校验(t *testing.T) {
 	}
 }
 
-// 合法输入回归：严格档只加堵畸形形态，合法路径输出与宽松档逐位一致
-// （additive 承诺：不改任何既有合法行为）。
-func TestResolveWhitelistFromStrict_合法输入与宽松档逐位一致(t *testing.T) {
+// 合法输入回归：严格校验只堵畸形形态，合法路径原样输出（顺序、字面值与
+// 宿主取值结果逐位一致）。
+func TestResolveWhitelistFrom_合法输入逐位一致(t *testing.T) {
 	environ := []string{"HOST_VAR=host-value", "OTHER=x", "EMPTY="}
 	entries := []string{"A=1", "K=a=b", "HOST_VAR", "MISSING", "OTHER", "EMPTY"}
 
-	strict, err := ResolveWhitelistFromStrict(environ, entries)
+	got, err := ResolveWhitelistFrom(environ, entries)
 	if err != nil {
 		t.Fatalf("合法输入不应报错: %v", err)
 	}
-	lenient := ResolveWhitelistFrom(environ, entries)
 	want := []string{"A=1", "K=a=b", "HOST_VAR=host-value", "OTHER=x", "EMPTY="}
-	if len(strict) != len(want) {
-		t.Fatalf("严格档 got %v, want %v", strict, want)
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 	for i := range want {
-		if strict[i] != want[i] {
-			t.Fatalf("严格档 got %v, want %v", strict, want)
-		}
-	}
-	if len(strict) != len(lenient) {
-		t.Fatalf("严格/宽松不一致：strict=%v lenient=%v", strict, lenient)
-	}
-	for i := range strict {
-		if strict[i] != lenient[i] {
-			t.Fatalf("严格/宽松不一致：strict=%v lenient=%v", strict, lenient)
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
 		}
 	}
 }

@@ -35,8 +35,8 @@ func CheckKVEntry(kv string) (key string, ok bool) {
 }
 
 // checkKeyShape 判键名形态合法：非空且无首尾空白。K=V 条目的键侧
-// （[CheckKVEntry]）与白名单严格档的**裸键条目**（[ResolveWhitelistFromStrict]）
-// 共用本判据——两个入口不得各说各话，否则严格档会被裸键形态绕开。
+// （[CheckKVEntry]）与白名单裸键条目（[ResolveWhitelistFrom]）共用本判据
+// ——两个入口不得各说各话，否则白名单会被裸键形态绕开。
 func checkKeyShape(k string) bool {
 	return strings.TrimSpace(k) != "" && k == strings.TrimSpace(k)
 }
@@ -87,16 +87,31 @@ func MergeKVNoOverride(base, extra []string) ([]string, error) {
 	return out, nil
 }
 
-// ResolveWhitelist 把白名单条目解析成字面 K=V：条目含 = 时视为已具形的
-// K=V 原样透传；否则视为宿主环境变量名，从 os.Environ() 取值拼 K=V
+// ResolveWhitelist 把白名单条目解析成字面 K=V（严格校验是唯一口径）：
+// 条目含 "=" 时视为已具形的 K=V 并**逐条过 CheckKVEntry 校验**；**裸键条目**
+// （不含 "="，按名从宿主环境取值）也过**同一套键名形态校验**（空键 / 首尾
+// 空白键拒绝，判据与 K=V 条目的键侧单源于 checkKeyShape）——否则 host
+// 环境表里的畸形键（""、" KEY"）会经裸键条目原样中转进子进程环境表，正是
+// 本校验要堵的后门。空键（"=value"）、带首尾空白的键（" KEY =value"）原样
+// 透传会让容器/子进程拿到的环境变量表里出现空键，宿主侧的键归一/脱敏/审计
+// 三面全部对不上（键为空 ⇒ 脱敏跳过、审计无键可记、冲突检测无从比对）。
+//
+// 合法条目中：含 "=" 的条目原样透传；裸键从 os.Environ() 按名取值拼 K=V
 // （取不到的名字静默跳过——白名单语义是「放行存在的」，不是「必须存在」）。
-func ResolveWhitelist(entries []string) []string {
+//
+// 非法条目返回 error（哨兵 [ErrInvalidEntry] 包装，label="whitelist"，
+// 错误文案只报**序号**不携值——对齐 [ValidateKVList] 口径）。
+//
+// 值含 "=" 是合法的（"K=a=b" 的值是 "a=b"）——[CheckKVEntry] 按首个
+// "=" 切分，值部分不解释。
+func ResolveWhitelist(entries []string) ([]string, error) {
 	return ResolveWhitelistFrom(os.Environ(), entries)
 }
 
 // ResolveWhitelistFrom 是 ResolveWhitelist 的纯函数形态：environ 由调用方
-// 提供（测试/自定义来源），判据与白名单语义一致。
-func ResolveWhitelistFrom(environ, entries []string) []string {
+// 提供（测试/自定义来源），判据与白名单语义一致（同样严格校验，不存在
+// 宽松/严格双档）。
+func ResolveWhitelistFrom(environ, entries []string) ([]string, error) {
 	host := make(map[string]string, len(environ))
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
@@ -105,14 +120,22 @@ func ResolveWhitelistFrom(environ, entries []string) []string {
 		}
 	}
 	out := make([]string, 0, len(entries))
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if strings.Contains(entry, "=") {
+			if _, ok := CheckKVEntry(entry); !ok {
+				return nil, fmt.Errorf("%w（whitelist: 第 %d 条）", ErrInvalidEntry, i+1)
+			}
 			out = append(out, entry)
 			continue
+		}
+		// 裸键条目：同判据过键名形态校验（空键 / 首尾空白拒绝）——
+		// 否则畸形键经宿主查表原样中转，白名单被裸键形态绕开。
+		if !checkKeyShape(entry) {
+			return nil, fmt.Errorf("%w（whitelist: 第 %d 条）", ErrInvalidEntry, i+1)
 		}
 		if v, ok := host[entry]; ok {
 			out = append(out, entry+"="+v)
 		}
 	}
-	return out
+	return out, nil
 }

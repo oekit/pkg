@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -116,7 +115,7 @@ func TestHMACValidator_Table(t *testing.T) {
 		{
 			name:    "错前缀不剥离-裸解码失败",
 			v:       NewHMACValidator([]byte(testSecret), crypto.SHA256, "X-Sig", WithSignaturePrefix("sha256=")),
-			headers: map[string]string{"X-Sig": "sha1=" + sha256hex},
+			headers: map[string]string{"X-Sig": "sha512=" + sha256hex},
 			wantErr: ErrBadSignature,
 		},
 		{
@@ -165,8 +164,8 @@ func errorsIs(err, target error) bool {
 	return false
 }
 
-// TestHMACValidator_MultiAlgo sha256/384/512 全族（sha1 存量兼容）各来
-// 一条正确签名；sha256 签名喂给其他算法必须被拒。
+// TestHMACValidator_MultiAlgo sha256/384/512 全族各来一条正确签名；
+// sha256 签名喂给其他算法必须被拒。
 func TestHMACValidator_MultiAlgo(t *testing.T) {
 	payload := []byte("payload")
 	cases := []struct {
@@ -176,7 +175,6 @@ func TestHMACValidator_MultiAlgo(t *testing.T) {
 		{crypto.SHA256, sha256.New},
 		{crypto.SHA384, sha512.New384},
 		{crypto.SHA512, sha512.New},
-		{crypto.SHA1, sha1.New},
 	}
 	sha256sig := hex.EncodeToString(signRaw(t, []byte(testSecret), sha256.New, payload))
 	for _, tc := range cases {
@@ -221,6 +219,41 @@ func TestHMACValidator_FailClosed(t *testing.T) {
 				}
 			}()
 			tc.fn()
+		})
+	}
+}
+
+// TestWeakHMACAlgosRejected 弱哈希 SHA-1 / SHA-224 在构造期 fail-fast 拒绝
+// （验签器、签名器、纯函数 helper 共用 mustHMACAlgo 白名单单源）。
+func TestWeakHMACAlgosRejected(t *testing.T) {
+	weak := []crypto.Hash{crypto.SHA1, crypto.SHA224}
+	for _, algo := range weak {
+		t.Run(algo.String(), func(t *testing.T) {
+			cases := []struct {
+				name string
+				fn   func()
+			}{
+				{"NewHMACValidator", func() { _ = NewHMACValidator([]byte("s"), algo, "X-Sig") }},
+				{"NewHMACSigner", func() { _ = NewHMACSigner([]byte("s"), algo, "X-Sig") }},
+				{"NewTimestampHMACValidator", func() {
+					_ = NewTimestampHMACValidator([]byte("s"), algo, "TS", "SIG")
+				}},
+				{"NewTimestampHMACSigner", func() {
+					_ = NewTimestampHMACSigner([]byte("s"), algo, "TS", "SIG")
+				}},
+				{"SignHMAC", func() { _ = SignHMAC([]byte("s"), algo, []byte("payload")) }},
+				{"SignTimestampHMAC", func() { _ = SignTimestampHMAC([]byte("s"), algo, "1700000000") }},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					defer func() {
+						if recover() == nil {
+							t.Fatalf("%v 应构造期 panic（弱哈希 fail-fast 拒绝）", algo)
+						}
+					}()
+					tc.fn()
+				})
+			}
 		})
 	}
 }

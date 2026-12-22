@@ -22,14 +22,16 @@
 // # 已知差异（如实声明，不假装与 unix 等价）
 //
 //   - **没有优雅终止档**。Windows 无 SIGTERM 等价物，故 killGraceful 直接
-//     整树强制终止：「TERM → 宽限 3s → KILL」在 Windows 上退化为「立即终止」。
-//     killGrace 仍然生效，但它兜的只剩 WaitDelay 的管道收口。
+//     整树强制终止：「TERM → 宽限 → KILL」在 Windows 上退化为「立即终止」。
+//     grace 仍然生效，但它兜的只剩 WaitDelay 的管道收口（与 Run 同口径
+//     grace+1s）。
 package procx
 
 import (
 	"context"
 	"os"
 	"os/exec"
+	"time"
 
 	"github.com/oekit/pkg/errors"
 )
@@ -46,7 +48,7 @@ type windowsGroup struct {
 // CREATE_NEW_PROCESS_GROUP 只影响控制台 Ctrl+C 的送达面，与本包
 // 「超时/取消后整树收场」的承诺无关。少设一个标志，就少一处需要在
 // 无法运行 Windows 的机器上靠想象验证的行为。
-func newGroupCmd(cctx context.Context, dir string, argv, env []string) (*exec.Cmd, processGroup) {
+func newGroupCmd(cctx context.Context, dir string, argv, env []string, grace time.Duration) (*exec.Cmd, processGroup) {
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	if dir != "" {
 		cmd.Dir = dir
@@ -63,7 +65,7 @@ func newGroupCmd(cctx context.Context, dir string, argv, env []string) (*exec.Cm
 		}
 		return err
 	}
-	cmd.WaitDelay = killGrace
+	cmd.WaitDelay = grace + time.Second
 	return cmd, g
 }
 

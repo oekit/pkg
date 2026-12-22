@@ -18,17 +18,24 @@ import (
 // 过期口径：读路径惰性判定（命中即查 expireAt，过期条目顺手回收），后台
 // 清扫只负责批量回收内存——两者结果一致，清扫器挂掉不影响正确性（与
 // redis 惰性过期 + 主动过期的双通道同构）。
+//
+// 关闭语义：[LocalStore.Close] 遵循仓内组件生命周期硬规则（Close(ctx) error
+// + sync.Once 幂等）：停止后台清扫、清空全部条目，并把实例标记为已关闭；
+// 关闭后的 Store 操作一律返回 [ErrClosed]。关闭不可逆，需要继续使用请重新
+// 构造实例。
 type LocalStore struct {
-	mu    sync.Mutex
-	keys  map[string]*list.Element // key → LRU 节点
-	lru   *list.List               // 前端 = 最近访问
-	nowFn func() time.Time
-	maxEn int // 0 = 不设上限
+	mu     sync.Mutex
+	keys   map[string]*list.Element // key → LRU 节点
+	lru    *list.List               // 前端 = 最近访问
+	nowFn  func() time.Time
+	maxEn  int  // 0 = 不设上限
+	closed bool // Close 后为 true，全部 Store 操作返回 ErrClosed
 
 	sweepEvery time.Duration // >0 自定义间隔；0 = 缺省；-1 = 关闭（选项暂存）
 	sweeper    *time.Ticker  // nil = 清扫关闭
 	done       chan struct{} // 关闭清扫 goroutine 的信号
-	stopOnce   sync.Once
+	sweepDone  chan struct{} // 清扫 goroutine 已退出
+	closeOnce  sync.Once
 }
 
 // 编译期钉住：LocalStore 实现 Store。
@@ -94,7 +101,8 @@ func WithClock(f func() time.Time) LocalOption {
 }
 
 // NewLocalStore 构造进程内 KV 后端。构造即启动后台清扫（WithNoSweep 可
-// 关闭）；[LocalStore.Close] 停止清扫并清空状态。
+// 关闭）；[LocalStore.Close] 停止清扫、清空状态并关闭实例（之后全部 Store
+// 操作返回 [ErrClosed]）。
 func NewLocalStore(opts ...LocalOption) *LocalStore {
 	s := &LocalStore{
 		keys:       make(map[string]*list.Element),
@@ -112,36 +120,50 @@ func NewLocalStore(opts ...LocalOption) *LocalStore {
 	}
 	if interval > 0 {
 		s.sweeper = time.NewTicker(interval)
+		s.sweepDone = make(chan struct{})
 		go s.sweepLoop()
 	}
 	return s
 }
 
-// Close 停止后台清扫并清空全部状态。之后 Store 仍可用（重新开始积累），
-// 但清扫器不再重启——长命进程请勿在运行期调用。
-func (s *LocalStore) Close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopOnce.Do(func() {
+// Close 停止后台清扫、清空全部条目并关闭实例（Close(ctx) error + sync.Once
+// 幂等；重复调用返回 nil）。关闭后 [LocalStore] 的 Store 操作一律返回
+// [ErrClosed]——需要继续使用请重新构造实例。ctx 参数按仓内生命周期统一签名
+// 保留，本方法无阻塞等待/外部 I/O，不消费取消信号。
+func (s *LocalStore) Close(_ context.Context) error {
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
 		if s.done != nil {
 			close(s.done)
 		}
+		if s.sweeper != nil {
+			s.sweeper.Stop()
+		}
+		s.keys = make(map[string]*list.Element)
+		s.lru.Init()
+		s.mu.Unlock()
+		// 等清扫 goroutine 退出后再返回：确保 Close 返回后后台不再触碰状态。
+		if s.sweepDone != nil {
+			<-s.sweepDone
+		}
 	})
-	if s.sweeper != nil {
-		s.sweeper.Stop()
-	}
-	s.keys = make(map[string]*list.Element)
-	s.lru.Init()
+	return nil
 }
 
 // sweepLoop 是后台清扫循环（NewLocalStore 启动，Close 收口）。
 func (s *LocalStore) sweepLoop() {
+	defer close(s.sweepDone)
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-s.sweeper.C:
 			s.mu.Lock()
+			if s.closed {
+				s.mu.Unlock()
+				return
+			}
 			s.sweepExpiredLocked()
 			s.mu.Unlock()
 		}
@@ -149,9 +171,13 @@ func (s *LocalStore) sweepLoop() {
 }
 
 // Sweep 手动执行一轮过期回收（WithNoSweep 场景的显式口），返回回收数。
+// 已关闭的实例不再持有条目，恒返回 0。
 func (s *LocalStore) Sweep() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return 0
+	}
 	return s.sweepExpiredLocked()
 }
 
@@ -204,6 +230,9 @@ func (s *LocalStore) putLocked(e *kvEntry) {
 func (s *LocalStore) GetString(_ context.Context, key string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return "", false, ErrClosed
+	}
 	now := s.nowFn()
 	el, ok := s.keys[key]
 	if !ok {
@@ -227,6 +256,9 @@ func (s *LocalStore) GetString(_ context.Context, key string) (string, bool, err
 func (s *LocalStore) SetString(_ context.Context, key, value string, ttl time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
 	now := s.nowFn()
 	if el, ok := s.keys[key]; ok {
 		if e := el.Value.(*kvEntry); !e.expired(now) && e.kind != stringKind {
@@ -247,6 +279,9 @@ func (s *LocalStore) SetString(_ context.Context, key, value string, ttl time.Du
 func (s *LocalStore) Del(_ context.Context, keys ...string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
 	now := s.nowFn()
 	var removed int64
 	for _, key := range keys {
@@ -269,6 +304,9 @@ func (s *LocalStore) Del(_ context.Context, keys ...string) (int64, error) {
 func (s *LocalStore) HGetString(_ context.Context, key, field string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return "", false, ErrClosed
+	}
 	now := s.nowFn()
 	el, ok := s.keys[key]
 	if !ok {
@@ -297,6 +335,9 @@ func (s *LocalStore) HGetString(_ context.Context, key, field string) (string, b
 func (s *LocalStore) HSet(_ context.Context, key, field, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
 	now := s.nowFn()
 	if el, ok := s.keys[key]; ok {
 		if e := el.Value.(*kvEntry); !e.expired(now) && e.kind != hashKind {
@@ -325,6 +366,9 @@ func (s *LocalStore) HSet(_ context.Context, key, field, value string) error {
 func (s *LocalStore) HDel(_ context.Context, key string, fields ...string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
 	now := s.nowFn()
 	el, ok := s.keys[key]
 	if !ok {
@@ -359,6 +403,9 @@ func (s *LocalStore) HDel(_ context.Context, key string, fields ...string) (int6
 func (s *LocalStore) Expire(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false, ErrClosed
+	}
 	now := s.nowFn()
 	el, ok := s.keys[key]
 	if !ok {

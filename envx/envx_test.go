@@ -77,16 +77,27 @@ func TestMergeKVNoOverride(t *testing.T) {
 
 func TestResolveWhitelistFrom(t *testing.T) {
 	environ := []string{"HOME=/home/u", "PATH=/bin", "含=号=值"}
-	got := ResolveWhitelistFrom(environ, []string{"HOME", "K=V", "MISSING", "含=号"})
+	got, err := ResolveWhitelistFrom(environ, []string{"HOME", "K=V", "MISSING", "含=号"})
+	if err != nil {
+		t.Fatalf("合法白名单不应报错: %v", err)
+	}
 	// K=V 已具形 → 原样透传（含 = 即具形，不再查环境）；MISSING 取不到 → 静默跳过
 	want := []string{"HOME=/home/u", "K=V", "含=号"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
-	if got := ResolveWhitelistFrom(environ, nil); len(got) != 0 {
-		t.Fatalf("空白名单: %v", got)
+	if got, err2 := ResolveWhitelistFrom(environ, nil); err2 != nil || len(got) != 0 {
+		t.Fatalf("空白名单: got=%v err=%v", got, err2)
 	}
-	if got := ResolveWhitelistFrom(nil, []string{"HOME"}); len(got) != 0 {
-		t.Fatalf("空环境取不到应跳过: %v", got)
+	if got, err2 := ResolveWhitelistFrom(nil, []string{"HOME"}); err2 != nil || len(got) != 0 {
+		t.Fatalf("空环境取不到应跳过: got=%v err=%v", got, err2)
+	}
+	// 严格校验是唯一口径：畸形条目返回 ErrInvalidEntry，文案只报序号不携值。
+	_, err = ResolveWhitelistFrom(environ, []string{"=super-secret-value"})
+	if !errors.Is(err, ErrInvalidEntry) {
+		t.Fatalf("空键条目应判 ErrInvalidEntry: %v", err)
+	}
+	if !strings.Contains(err.Error(), "第 1 条") || strings.Contains(err.Error(), "super-secret-value") {
+		t.Fatalf("错误文案应只报序号不携值: %q", err.Error())
 	}
 }

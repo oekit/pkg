@@ -12,6 +12,10 @@ import (
 // errors.Is 判定跨后端一致）。
 var ErrWrongType = errors.New("kv: wrong type for this operation")
 
+// ErrClosed 表示对已关闭的 [LocalStore] 调用 Store 操作（Close 幂等；关闭后
+// 后台清扫停止、状态清空，后续读写一律返回本哨兵而非静默成功）。
+var ErrClosed = errors.New("kv: store is closed")
+
 // Store 是后端中立的 KV 门面接口（pkg#806，原 redisx/kv 中立面迁入）：
 // string 与 hash 两族、读删写六个操作 + Expire，三态契约与
 // redisx.GetString / redisx.HGetString 同型——key miss 归一

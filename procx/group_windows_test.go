@@ -42,7 +42,7 @@ func TestRunWindows(t *testing.T) {
 // 那一层的判据留给有 Windows 环境时的专门用例。
 func TestRunWindowsKillsTreeOnTimeout(t *testing.T) {
 	start := time.Now()
-	runRes, err := RunDetailed(context.Background(), RunRequest{
+	_, err := RunDetailed(context.Background(), RunRequest{
 		Argv:    []string{"cmd", "/c", "ping", "-n", "60", "127.0.0.1"},
 		Timeout: 300 * time.Millisecond,
 	})

@@ -2,7 +2,6 @@ package pagination
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/oekit/pkg/contextx"
 	pkgerrors "github.com/oekit/pkg/errors"
@@ -40,8 +39,9 @@ var ErrNilYielder = pkgerrors.New("pagination: yield 不能为 nil")
 //     即获得页内取消；
 //   - 页号从 1 起、逐页递增；fetch(ctx, page) 返回该页条目（回调式而非
 //     接口式——消费方的 fetch 都是闭包，捕获各自的 SDK client 与 perPage）；
-//   - **短页停止**：len(items) < 上一页长度 即最后一页——不多打一次空页
-//     请求；首页为空直接结束；
+//   - **短页停止**：空页（len == 0）直接结束；非空首页建立上一页长度
+//     基准，此后 len(items) < 上一页长度 即最后一页——不多打一次空页
+//     请求；
 //   - **伪翻页（无进展）停止**（#285）：第 2 页起与上一页逐值相同
 //     （reflect.DeepEqual）即视为列表已到末尾（「忽略 page 参数」的服务器
 //     形态，如 Forgejo 15.0.1 的 issue 评论列表——首页即全量，这正是它
@@ -61,6 +61,10 @@ var ErrNilYielder = pkgerrors.New("pagination: yield 不能为 nil")
 // fetch/yield 为 nil 返回 ErrNilFetcher / ErrNilYielder。ctx 传 nil 视同
 // context.Background()（与仓内「nil ctx 兜底」总则一致）。游标制 API 的
 // 行走是另一个域，不在本原语范围。
+//
+// 页循环与 Walk 共用同一内部内核（walk_kernel.go）：ctx 检查、fetch 错误
+// 包装、无进展检测、pageSnapshot 深拷贝、页数上限/预算与终止判定两入口
+// 单源，避免 Walk/WalkEach 各自漂移。
 //
 // 用法：
 //
@@ -92,39 +96,22 @@ func WalkEach[T any](ctx context.Context, budget int, fetch func(ctx context.Con
 		budget = MaxWalkPages
 	}
 
-	prevLen := -1
-	var prev []T
-	for page := 1; page <= budget; page++ {
-		// 页间取消检查（#286）：长行走拿到取消信号即中止
-		if err := ctx.Err(); err != nil {
-			return pkgerrors.Wrap(err, "pagination.WalkEach ctx", "page", page)
-		}
-		items, err := fetch(ctx, page)
-		if err != nil {
-			return pkgerrors.Wrap(err, "pagination.WalkEach fetch", "page", page)
-		}
-		// 伪翻页（无进展）检测（#285）：同页重复 = 列表已到尾——在
-		// yield 之前收手，重复页不再流出（消费者不会收到两份数据）
-		if page > 1 && reflect.DeepEqual(items, prev) {
-			return nil
-		}
-		for _, item := range items {
-			if !yield(item) {
-				return nil // 调用方主动终止
+	return walkPages(pageWalkConfig[T]{
+		ctx:      ctx,
+		op:       "WalkEach",
+		pageSize: 0, // 未知页长：按上一页长度/空页判定末页（见 WalkEach 文档）
+		maxPages: budget,
+		fetch:    fetch,
+		visit: func(_ int, items, _ []T) bool {
+			for _, item := range items {
+				if !yield(item) {
+					return true // 调用方主动终止
+				}
 			}
-		}
-		// 短页即最后一页（首页空也在此结束）
-		if prevLen >= 0 && len(items) < prevLen {
-			return nil
-		}
-		if len(items) == 0 {
-			return nil
-		}
-		prevLen = len(items)
-		// 上一页快照（#285/#318）：pageSnapshot 对含引用成员的元素类型按引用
-		// 结构深拷贝——浅拷贝对指针元素只复制指针，fetch 原地覆写池化缓冲后
-		// 快照与当页同指针，DeepEqual 恒真 ⇒ 伪翻页误判、真实页静默丢失。
-		prev = pageSnapshot(items)
-	}
-	return pkgerrors.Wrap(ErrBudgetExceeded, "pagination.WalkEach", "budget", budget)
+			return false
+		},
+		exhausted: func() error {
+			return pkgerrors.Wrap(ErrBudgetExceeded, "pagination.WalkEach", "budget", budget)
+		},
+	})
 }

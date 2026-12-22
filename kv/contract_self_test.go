@@ -4,6 +4,7 @@ package kv_test
 // import 环（kvtest -> kv，kv 的测试 -> kvtest）。
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ func TestContractSelfBootstrap(t *testing.T) {
 		now := time.Unix(1767225600, 0)
 		// 关清扫：TTL 断言确定性 + 假时钟无并发竞争。
 		ls := kv.NewLocalStore(kv.WithClock(func() time.Time { return now }), kv.WithNoSweep())
-		t.Cleanup(ls.Close)
+		t.Cleanup(func() { _ = ls.Close(context.Background()) })
 		return ls, func(d time.Duration) { now = now.Add(d) }
 	})
 }

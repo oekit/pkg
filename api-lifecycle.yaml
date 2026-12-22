@@ -98,8 +98,8 @@ packages:
     reason: HTTP 语义 JSON 工具（含 Retry-After 门控），实测消费方 10 个仓（19 处 import；oagentkit/llm 5 处、yi-nology/argus-service 3 处）。
   - pkg: procx
     level: Stable
-    since: v0.61.0
-    reason: 子进程治理三件套（进程树终止 / 最小环境 / 输出封顶），实测消费方 5 个仓（19 处 import；oagentkit/tools 10 处、oagentkit/runtime 与 oagentkit/mcpkit 各 3 处）。SIGTERM→宽限→SIGKILL 的收场语义与 Windows 降级路径是对外承诺。
+    since: v0.87.0
+    reason: 子进程治理三件套（进程树终止 / 最小环境 / 输出封顶），实测消费方 5 个仓（19 处 import；oagentkit/tools 10 处、oagentkit/runtime 与 oagentkit/mcpkit 各 3 处）。SIGTERM→宽限→SIGKILL 的收场语义与 Windows 降级路径是对外承诺。v0.87.0：RunDetailed 终止与 Run 统一为 escapee-aware 整树终止（unix terminateTree：跨组逃逸后代清扫 + TERM→宽限轮询→KILL，WaitDelay=grace+1s），RunRequest 新增 Grace（0=killGrace 3s，负数报错）；行为向已声明的整树收场承诺收敛，导出面仅 additive 新增字段。
   - pkg: shellx
     level: Stable
     since: v0.61.0
@@ -114,8 +114,8 @@ packages:
     reason: 缓存接口面（CacheAside + LocalCache + SingleFlightCache + Checker），实测消费方 11 个仓（37 处 import；oekit/data 14 处、yi-nology/bianque 5 处、oekit/redisx 4 处）。v0.43.0 起 Checker 构造期 fail-fast 与 failTTL 不传染的语义是对外承诺。
   - pkg: pagination
     level: Stable
-    since: v0.61.0
-    reason: 分页换算 + 服务级 Policy 口径 + Walk/WalkEach 翻页聚合，实测消费方 11 个仓（33 处 import；oekit/gormx 9 处、oekit/data 与 yi-nology/code-review-service 各 4 处）。v0.39.0 的 WalkEach 形参带 ctx 是已公告的 breaking，此后判据冻结。
+    since: v0.87.0
+    reason: 分页换算 + 服务级 Policy 口径 + Walk/WalkEach 翻页聚合，实测消费方 11 个仓（33 处 import；oekit/gormx 9 处、oekit/data 与 yi-nology/code-review-service 各 4 处）。v0.39.0 的 WalkEach 形参带 ctx 是已公告的 breaking，此后判据冻结。v0.87.0：Walk/WalkEach 页循环收敛到共享内部内核（ctx 检查/fetch 错误包装/无进展检测/pageSnapshot 深拷贝/页数上限与短页终止单源），WalkEach 首屏空短页不再多请求下一页；公共签名与既有语义保持不变。
   - pkg: distlock
     level: Stable
     since: v0.61.0
@@ -174,8 +174,8 @@ packages:
     reason: 游标回放应答器（订阅先于回放去重 + 心跳注释帧 + 慢消费者断流自愈），v0.49.0 起立包。v0.61.0 首版清单记「无下游消费方」有误——实测 oekit/hertz 的 SSE 端点（sse/responder.go、sse/sse.go）已复用本包（ParseCursor/ReplaySince/Cursor 自 v0.51.0 起为 hertz 导出），宿主接入已跑过一轮且判据面未再变，故转 Stable。v0.86.0 BREAKING：删除无 ctx 的兼容 API（ReplayFunc/NewResponder/ReplaySince），统一为 ctx 感知的唯一形态 ReplayFunc(ctx, after)/NewResponder/ReplaySince；判据面自此版重启。
   - pkg: webhook
     level: Stable
-    since: v0.61.5
-    reason: webhook 签约原语族（收侧验签 + 发侧签名的字段约定单源），v0.38.0 起立包。v0.61.0 首版清单记「无下游消费方」有误——实测消费方 2 个仓（4 处 import；yi-nology/go-git-platform 的 runtime/webhook.go、yi-nology/gopkg 的 eventsrc/service.go），字段约定已在两套宿主里跑通，转 Stable。
+    since: v0.87.0
+    reason: webhook 签约原语族（收侧验签 + 发侧签名的字段约定单源），v0.38.0 起立包。v0.61.0 首版清单记「无下游消费方」有误——实测消费方 2 个仓（4 处 import；yi-nology/go-git-platform 的 runtime/webhook.go、yi-nology/gopkg 的 eventsrc/service.go），字段约定已在两套宿主里跑通，转 Stable。v0.87.0 BREAKING：mustHMACAlgo 白名单收窄为 SHA-256/384/512，弱哈希 SHA-1/SHA-224 在构造期 panic fail-fast（HMAC 验签器/签名器/时间戳变体/Sign* helper 全族统一）。
   - pkg: bufiox
     level: Stable
     since: v0.61.5
@@ -224,8 +224,8 @@ packages:
     reason: 分片上传/断点续传会话面（CAS 进度 + 合并抢占 + 双源对账 + 孤儿清扫），v0.44.0 起立包。实测无下游消费方（0 个仓）；ChunkStore 存储后端接口面待第二个实现验证。
   - pkg: envx
     level: Experimental
-    since: v0.76.0
-    reason: K=V 环境变量清单纪律单源（形态校验/键冲突即拒不静默覆盖/确定性排序/白名单解析，#722 收编件——下游 goagent-runtime workspace/profile/container 三份分散实现将随升级委托）。首个生产消费方（goagent-runtime）随下一地板波接入，API 面（label 注入形态/ResolveWhitelist 静默跳过语义）未经过第二轮消费方打磨，先标 Experimental。
+    since: v0.87.0
+    reason: K=V 环境变量清单纪律单源（形态校验/键冲突即拒不静默覆盖/确定性排序/白名单解析，#722 收编件——下游 goagent-runtime workspace/profile/container 三份分散实现将随升级委托）。首个生产消费方（goagent-runtime）随下一地板波接入，API 面（label 注入形态/ResolveWhitelist 静默跳过语义）未经过第二轮消费方打磨，先标 Experimental。v0.87.0 BREAKING：删除宽松白名单与 ResolveWhitelistStrict/FromStrict 重复入口，ResolveWhitelist/ResolveWhitelistFrom 改为严格校验唯一口径（返回 ([]string, error)，畸形 K=V/裸键拒载 ErrInvalidEntry，文案只报序号不携值）。
   - pkg: internal/logkv
     level: Experimental
     since: v0.61.0
@@ -257,8 +257,8 @@ packages:
     reason: /proc 读取/解析原语（Linux PSI pressure、进程 stat/status + 跨平台 label k=v / key: value 行解析），v0.83.0 起立包（pkg#795）。新包消费方为零（manage-agent 待接入），接口面尚未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律先不定 Stable 承诺。v0.86.0：删除 avg_total 旧别名键（只认真实内核字段 total），旧键名按未知字段拒绝。
   - pkg: kv
     level: Experimental
-    since: v0.85.0
-    reason: 后端中立 KV 门面（pkg#806，中立面自 redisx/kv#377 迁入——对照 distlock/cache 先例定居模式：中立契约+本地后端住 pkg、Redis 适配器住 redisx）：Store 接口七操作（string/hash 读写删 + Expire，(value,found,err) 三态）、ErrWrongType 哨兵、LocalStore 进程内 TTL map（LRU 上限 + 后台清扫 + 时钟注入）；契约套件 kvtest.Run 导出（cachetest 同形态），双后端同跑钉语义对齐。仅标准库依赖；消费方为零 ⇒ Experimental，since 记首次落地发布版 v0.85.0。
+    since: v0.87.0
+    reason: 后端中立 KV 门面（pkg#806，中立面自 redisx/kv#377 迁入——对照 distlock/cache 先例定居模式：中立契约+本地后端住 pkg、Redis 适配器住 redisx）：Store 接口七操作（string/hash 读写删 + Expire，(value,found,err) 三态）、ErrWrongType 哨兵、LocalStore 进程内 TTL map（LRU 上限 + 后台清扫 + 时钟注入）；契约套件 kvtest.Run 导出（cachetest 同形态），双后端同跑钉语义对齐。仅标准库依赖；消费方为零 ⇒ Experimental，since 记首次落地发布版 v0.85.0。v0.87.0 BREAKING：LocalStore.Close 改为 Close(ctx context.Context) error（sync.Once 幂等，停清扫+清空条目），新增 ErrClosed，关闭后全部 Store 操作返回 ErrClosed。
   - pkg: distlock/locallock
     level: Experimental
     since: v0.84.0
