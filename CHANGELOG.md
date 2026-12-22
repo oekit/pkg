@@ -1,3 +1,11 @@
+## [v0.87.0] — 2026-12-22
+
+- BREAKING(pagination): Walk/WalkEach 统一分页内核（ctx 检查/错误包装/无进展检测/页快照/页预算/短页终止单源）；WalkEach 首空短页行为收敛修复并补回归
+BREAKING(envx): 删除宽松白名单 fail-open——ResolveWhitelist/ResolveWhitelistFrom 返回 ([]string, error) 严格校验 K=V/裸键形态（ErrInvalidEntry 仅报序号）
+BREAKING(webhook): HMAC 算法白名单收紧为 SHA-256/384/512（SHA-1/SHA-224 构造期 panic 拒绝）
+BREAKING(kv): LocalStore.Close(ctx) error + sync.Once 幂等 + 等待清扫退出；Close 后 Store 操作返回 ErrClosed
+fix(procx): RunDetailed 统一逃逸感知 terminateTree（跨组孙进程清理 + TERM→grace 轮询→KILL + WaitDelay=grace+1s）；新增 RunRequest.Grace（0 默认 3s，负值拒绝）
+
 ## [v0.86.0] — 2026-12-22
 
 - BREAKING(slicex): 删除兼容脚枪 First（谓词在前 + 裸零值返回）→ 统一用 Find(s, fn) (E, bool)
