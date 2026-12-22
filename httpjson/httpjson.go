@@ -379,6 +379,12 @@ func DoJSONWithRetry(ctx context.Context, client *http.Client, reqFn func() (Req
 		if err != nil {
 			return err
 		}
+		// 每次物理调用前清除上一次尝试捕获的 Retry-After（#496 纪律）：
+		// sink 跨尝试复用，若本轮 429 不带响应头/传输层未覆盖，RetryAfterFrom
+		// 会读到上一轮旧值并被当作本轮限流证据——陈旧窗口会把本地指数退避
+		// 顶到秒级。清除后本轮带头的 429 由 RetryAfterTransport 重新写入，不带
+		// 则读到 0，退避回落本地曲线。
+		ClearRetryAfter(ctx)
 		err = DoJSON(ctx, client, req, out, opts...)
 		if err == nil {
 			return nil
