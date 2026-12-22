@@ -167,7 +167,9 @@ func startAndWait(cmd *exec.Cmd, stdin []byte, group processGroup, name string) 
 		// （进程仍活着）。直接进程强杀兜底保证 Wait 必然可回收。
 		_ = group.kill(killForceful)
 		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			if kerr := cmd.Process.Kill(); kerr != nil && aerr == nil {
+				aerr = kerr
+			}
 		}
 		_ = cmd.Wait()
 		return nil, aerr
