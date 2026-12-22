@@ -195,8 +195,10 @@ type ChunkStore interface {
 //   - **合并抢占**：ClaimForMerge 的 Uploading→[StatusMerging] 是原子
 //     0→1 迁移，恰好一个赢家（输家拿 false）；
 //   - **状态单向**：Finish 只从 Merging→[StatusDone]；ReleaseClaim 只从
-//     Merging→Uploading（合并失败回滚，重试不换会话）；Abandon 把非终态
-//     打到 [StatusAborted]（Aborted 幂等，Done 不可中止）；
+//     Merging→Uploading（合并失败回滚，重试不换会话）；Abandon 只把
+//     [StatusUploading] 打到 [StatusAborted]（Aborted 幂等，Done 不可中止；
+//     Merging 拒绝并报 [ErrMergeInProgress]——合并中不得被中止，否则分片
+//     会在合并读取期间被删）；
 //   - **读侧快照**：Get/List 返回深拷贝，调用方改写不污染内部状态。
 type SessionStore interface {
 	Create(ctx context.Context, s *Session) error
@@ -423,15 +425,13 @@ func (m *Manager) Abort(ctx context.Context, id string, owner string) error {
 	if sess.Owner != owner {
 		return fmt.Errorf("%w: 会话 %s 属于 %q", ErrNotOwner, id, sess.Owner)
 	}
-	switch sess.Status {
-	case StatusDone:
-		return ErrSessionDone
-	case StatusMerging:
-		return ErrMergeInProgress
-	case StatusUploading:
-		if err := m.sessions.Abandon(ctx, id); err != nil {
-			return err
-		}
+	// 状态判定与迁移必须单点原子（不能按 Get 的旧状态分支后再动作）：
+	// Get 见 Uploading、随后 Complete 抢先 ClaimForMerge 时，这里必须由
+	// store 的原子 Abandon 拒绝合并态（ErrMergeInProgress），绝不能继续
+	// DeletePrefix 删掉合并中正被读取的分片。Done 报 ErrSessionDone、
+	// Merging 报 ErrMergeInProgress、Aborted 幂等 nil 均由 Abandon 给出。
+	if err := m.sessions.Abandon(ctx, id); err != nil {
+		return err
 	}
 	return m.chunks.DeletePrefix(ctx, id)
 }
@@ -455,8 +455,9 @@ func (m *Manager) ListParts(ctx context.Context, id string) (received, missing [
 }
 
 // Sweep 孤儿清扫的单点语义：把 UpdatedAt 早于 now-olderThan 的会话整批
-// 收口——非终态先 Abandon、分片全删、记录删除（过期会话/无主分片/合并
-// 卡死都归它）。返回成功清扫的会话数；失败的继续清扫、错误用 errors.Join
+// 收口——收片态先 Abandon、分片全删、记录删除；合并卡死态按失活管理性
+// 直接删记录与分片（过期会话/无主分片/合并卡死都归它）。返回成功清扫的
+// 会话数；失败的继续清扫、错误用 errors.Join
 // 聚合上抛（清扫不因单个会话失败而中断）。olderThan < 0 报错。
 func (m *Manager) Sweep(ctx context.Context, olderThan time.Duration) (int, error) {
 	if olderThan < 0 {
@@ -474,9 +475,20 @@ func (m *Manager) Sweep(ctx context.Context, olderThan time.Duration) (int, erro
 			continue
 		}
 		var one []error
-		if s.Status != StatusDone && s.Status != StatusAborted {
-			one = append(one, m.sessions.Abandon(ctx, s.ID))
+		if s.Status == StatusUploading {
+			// 收片态：正常 Abandon 收口。若快照后会话被 Complete 抢进合并态，
+			// Abandon 原子拒绝（ErrMergeInProgress）——本轮跳过破坏性清理，
+			// 绝不删合并中正被读取的分片。
+			if err := m.sessions.Abandon(ctx, s.ID); err != nil {
+				if stderrors.Is(err, ErrMergeInProgress) {
+					continue
+				}
+				one = append(one, err)
+			}
 		}
+		// 合并态（卡死，如 Finish 失败）不走 Abandon（其契约拒绝 Merging，
+		// 防并发 Abort 删合并中的分片）；过期阈值已保证会话失活，管理性
+		// 收口直接删分片与记录。Done/Aborted 终态同样只清残余分片与记录。
 		one = append(one, m.chunks.DeletePrefix(ctx, s.ID), m.sessions.Delete(ctx, s.ID))
 		sweepErr := stderrors.Join(one...)
 		if sweepErr != nil {
