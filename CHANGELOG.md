@@ -1,3 +1,12 @@
+## [v0.88.0] — 2026-12-23
+
+- fix(tarx): 拒绝解析到解包根目录的条目——symlink "." 不再删除/替换空根目录
+fix(kv): 容量满时覆盖已有 key 不再误淘汰无关 LRU key
+fix(procx): Windows attach 失败强杀兜底；RunDetailed nil ctx 归一
+fix(httpjson): 每次重试前 ClearRetryAfter，避免陈旧 Retry-After 污染后续尝试
+BREAKING(cache): SingleFlightCache 转发 InvalidationGuard（不支持返回 ErrInvalidationGuardUnsupported）并持久化 Close 首错；LocalCache Clear 引入 clearEpoch 世代令牌
+BREAKING(resumable): SessionStore.Abandon 对 Merging 返回 ErrMergeInProgress，闭合 Abort/Complete 竞态
+
 ## [v0.87.0] — 2026-12-22
 
 - BREAKING(pagination): Walk/WalkEach 统一分页内核（ctx 检查/错误包装/无进展检测/页快照/页预算/短页终止单源）；WalkEach 首空短页行为收敛修复并补回归
