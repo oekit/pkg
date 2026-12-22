@@ -101,8 +101,21 @@ func (g *windowsGroup) attach() error {
 func (g *windowsGroup) kill(mode killMode) error {
 	_ = mode
 	if g.job == 0 {
-		// 尚未托管（Start 失败 / attach 失败）：没有可终止的树。
-		return errGroupGone
+		// 尚未托管（Start 失败 / attach 失败）：没有 Job 可终止。若进程
+		// 已启动，仍必须强杀直接子进程——attach 失败路径上调用方会
+		// cmd.Wait 回收，进程活着而只返回 errGroupGone 会让 Wait 永久
+		// 挂起。Process.Kill 只杀直接进程（拿不到孙进程），但这是托管
+		// 失败时的兜底，至少保证不挂死、不留下孤儿 leader。
+		if g.cmd.Process == nil {
+			return errGroupGone
+		}
+		if err := g.cmd.Process.Kill(); err != nil {
+			if errors.Is(err, os.ErrProcessDone) {
+				return errGroupGone
+			}
+			return errors.Wrapf(err, "procx: attach 失败后强杀子进程失败")
+		}
+		return nil
 	}
 	r, _, err := procTerminateJobObject.Call(g.job, windowsTerminateExitCode)
 	if r == 0 {

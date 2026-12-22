@@ -13,6 +13,7 @@ package procx
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -51,5 +52,28 @@ func TestRunWindowsKillsTreeOnTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Fatalf("超时终止耗时过长（%s）：整树终止可能没有生效", elapsed)
+	}
+}
+
+// TestWindowsGroupKillUnattachedFallback attach 失败（job==0）时 kill 必须
+// 强杀已启动的直接子进程，保证调用方的 cmd.Wait 不会被活进程挂住。
+func TestWindowsGroupKillUnattachedFallback(t *testing.T) {
+	cmd := exec.Command("cmd", "/c", "ping", "-n", "60", "127.0.0.1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	g := &windowsGroup{cmd: cmd} // job==0：模拟 attach 失败
+	if err := g.kill(killForceful); err != nil {
+		t.Fatalf("kill(job==0) 应兜底强杀直接进程: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = cmd.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("kill 后 cmd.Wait 仍挂起：直接子进程未被强杀")
 	}
 }

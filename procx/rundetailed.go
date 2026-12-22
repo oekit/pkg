@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/gosafe"
 	"github.com/oekit/pkg/stringx"
 
@@ -160,7 +161,14 @@ func startAndWait(cmd *exec.Cmd, stdin []byte, group processGroup, name string) 
 	// 托管失败一律致命——不托管就兑现不了「整树收场」，故先杀再 Wait 回收，
 	// 不让一个不受管的进程树跑在后台。
 	if aerr := group.attach(); aerr != nil {
+		// 托管失败一律致命。先走平台 kill（unix 整组 SIGKILL / windows
+		// Job），再以 cmd.Process.Kill 兜底——windows attach 失败时 Job
+		// 尚未建立，仅靠 group.kill 可能不触及直接子进程，Wait 会永久挂起
+		// （进程仍活着）。直接进程强杀兜底保证 Wait 必然可回收。
 		_ = group.kill(killForceful)
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		_ = cmd.Wait()
 		return nil, aerr
 	}
@@ -324,6 +332,9 @@ func (r RunResult) Truncated() bool {
 // 执行任意代码，全量环境等于泄漏宿主凭证；与 Run 形态「缺省继承」的威胁模型
 // 区别见包文档。stdout 按行拆分经 [lineWriter]（OnLine 回调 panic 库层收编）。
 func RunDetailed(ctx context.Context, req RunRequest) (RunResult, error) {
+	// nil ctx 兜底单源（#529/#554）：下游 WithTimeout/CommandContext 对 nil ctx
+	// 会 panic；入口归一为 Background，Executor 面收到的 ctx 也恒非 nil。
+	ctx = contextx.OrBackground(ctx)
 	if req.Grace < 0 {
 		return RunResult{ExitCode: -1}, fmt.Errorf("procx: Grace 不能为负数: %v", req.Grace)
 	}
