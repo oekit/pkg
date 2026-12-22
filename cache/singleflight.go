@@ -64,6 +64,7 @@ type SingleFlightCache[T any] struct {
 	inner     CacheAside[T]
 	flight    *singleflight.Flight[*T]
 	closeOnce sync.Once // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
+	closeErr  error     // 首次 Close 的错误（重复 Close 原样返回，不吞首次错误）
 }
 
 // NewSingleFlightCache 创建带 singleflight 保护的缓存装饰器。
@@ -134,6 +135,35 @@ func (sf *SingleFlightCache[T]) SetNX(ctx context.Context, key string, value *T,
 		return nx.SetNX(ctx, key, value, ttl)
 	}
 	return false, errors.Wrap(ErrNXUnsupported, "SingleFlightCache.SetNX", "inner", fmt.Sprintf("%T", sf.inner))
+}
+
+// ErrInvalidationGuardUnsupported SingleFlightCache 转发 InvalidationGuard 时
+// 内层不具备该能力（fail-loud，不静默假装放行/成功，口径同 ErrNXUnsupported）。
+var ErrInvalidationGuardUnsupported = errors.New("cache: inner does not support invalidation guard semantics (cache.InvalidationGuard)")
+
+// GenerationSnapshot 转发内层的世代快照（InvalidationGuard 能力转发）。
+//
+// 装饰器不得丢能力：组合层（如 data/twolevel 的 L1 回填）对包装后的缓存
+// 做类型断言探测时，必须与直连内层同语义——内层实现 InvalidationGuard[T]
+// 时原样委托；否则返回可 errors.Is 判定的 ErrInvalidationGuardUnsupported
+// （能力缺失要看得见，不假装支持后给出「永不放行/永远放行」的假语义）。
+func (sf *SingleFlightCache[T]) GenerationSnapshot(ctx context.Context, key string) (Generation, error) {
+	if g, ok := sf.inner.(InvalidationGuard[T]); ok {
+		return g.GenerationSnapshot(ctx, key)
+	}
+	return 0, errors.Wrap(ErrInvalidationGuardUnsupported, "SingleFlightCache.GenerationSnapshot", "inner", fmt.Sprintf("%T", sf.inner))
+}
+
+// SetIfUnchanged 转发内层的条件写入（InvalidationGuard 能力转发）。
+//
+// 与 GenerationSnapshot 同口径：内层不具备能力时返回可 errors.Is 判定的
+// ErrInvalidationGuardUnsupported，绝不退化为无条件 Set（那会把失效守卫
+// 静默变成无守卫写入）。
+func (sf *SingleFlightCache[T]) SetIfUnchanged(ctx context.Context, key string, value *T, gen Generation) (bool, error) {
+	if g, ok := sf.inner.(InvalidationGuard[T]); ok {
+		return g.SetIfUnchanged(ctx, key, value, gen)
+	}
+	return false, errors.Wrap(ErrInvalidationGuardUnsupported, "SingleFlightCache.SetIfUnchanged", "inner", fmt.Sprintf("%T", sf.inner))
 }
 
 // Del 删除缓存。
@@ -550,13 +580,12 @@ func (sf *SingleFlightCache[T]) Sweep(ctx context.Context) int {
 // 2026-11-28 治理波 B1 契约燃尽）——此前幂等性完全押在被委托方（装饰器对
 // 任意 inner 静态判不出守卫），现在装饰器自身保证「重复 Close 只下探一次」。
 func (sf *SingleFlightCache[T]) Close(ctx context.Context) error {
-	var err error
 	sf.closeOnce.Do(func() {
 		if c, ok := sf.inner.(interface{ Close(context.Context) error }); ok {
-			err = c.Close(ctx)
+			sf.closeErr = c.Close(ctx)
 		}
 	})
-	return err
+	return sf.closeErr
 }
 
 // 编译期能力契约：SingleFlightCache 具备观测计数能力（pkg#76）、按调用
@@ -566,6 +595,7 @@ var (
 	_ StatsProvider                             = (*SingleFlightCache[int])(nil)
 	_ SourceInjector[int]                       = (*SingleFlightCache[int])(nil)
 	_ NXSetter[int]                             = (*SingleFlightCache[int])(nil)
+	_ InvalidationGuard[int]                    = (*SingleFlightCache[int])(nil)
 	_ HitGetter[int]                            = (*SingleFlightCache[int])(nil)
 	_ BatchHitGetter[int]                       = (*SingleFlightCache[int])(nil)
 	_ Sweeper                                   = (*SingleFlightCache[int])(nil)
