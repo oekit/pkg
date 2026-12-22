@@ -410,3 +410,32 @@ func TestWalkEach_PooledPointerNoProgressStillDetected(t *testing.T) {
 		t.Fatalf("重复页不应再流出, yielded=%d", count)
 	}
 }
+
+// 首屏即短页（空页）回归：WalkEach 没有 pageSize 形参（第二参是页数
+// budget），短页口径以「空页 / 短于上一页」判定——首页返回 0 条即末页，
+// 不得再请求第 2 页。此前 WalkEach 以 prevLen=-1 起始，只有 len < prevLen
+// 判定，首屏短页依赖 len==0 兜底；本用例把「首屏短页 fetch 恰好一次」钉死，
+// 避免统一内核后重新引入多做一次空页请求的形态。
+func TestWalkEach_FirstShortPageFetchesOnce(t *testing.T) {
+	calls := 0
+	yielded := 0
+	err := WalkEach(context.Background(), 10, func(_ context.Context, page int) ([]int, error) {
+		calls++
+		if page > 1 {
+			t.Fatalf("首屏短页后不应再请求第 %d 页", page)
+		}
+		return nil, nil // 首屏空页 = 最短页
+	}, func(int) bool {
+		yielded++
+		return true
+	})
+	if err != nil {
+		t.Fatalf("首屏短页自然结束应无错误: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("首屏短页应恰好 fetch 一次, calls=%d", calls)
+	}
+	if yielded != 0 {
+		t.Fatalf("首屏空页不应流出条目, yielded=%d", yielded)
+	}
+}

@@ -49,6 +49,9 @@ func TestRunDetailedExecutorDispatch(t *testing.T) {
 		if stub.got.Timeout != defaultTimeout {
 			t.Fatalf("Timeout 缺省应在派发前补上：%v", stub.got.Timeout)
 		}
+		if stub.got.Grace != killGrace {
+			t.Fatalf("Grace 缺省应在派发前补上：%v", stub.got.Grace)
+		}
 		found := false
 		for _, kv := range stub.got.Env {
 			if kv == "PROCX_EXECUTOR_PROBE=probe-value" {

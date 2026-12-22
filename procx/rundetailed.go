@@ -37,13 +37,15 @@ const defaultTimeout = 10 * time.Minute
 
 // execCLI 进程组执行外部命令（照抄 Argus adapter_cli 生产范式，自
 // oagentkit/runtime procx 下沉单源，pkg#284 决策 + 跨 org procx 双源收敛）：
-// Setpgid 建组 → ctx 取消/超时 TERM 整组（cmd.Cancel）→ killGrace 后框架
-// SIGKILL leader（cmd.WaitDelay）→ Wait 返回后兜底 KILL 整组清残留孙进程。
+// Setpgid 建组 → ctx 取消/超时走与 Run 同源的 escapee-aware 整树终止
+// （terminateTree：TERM 整组 + 跨组逃逸后代 → grace 轮询 → KILL，
+// cmd.Cancel；unix）/ Job Object 整树终止（windows）→ Wait 返回后兜底
+// KILL 整组清残留孙进程。grace 由 RunRequest.Grace 归一（0 = killGrace）。
 // maxStdout stdout 采集上限（0 = maxChildStdout 缺省）。
 // 分工：newGroupCmd 建组与杀组纪律 / startAndWait 启动写 stdin 并收割 /
 // classifyWait 错误语义 / noteTruncated 截断留痕。
 func execCLI(ctx context.Context, dir string, argv []string, env []string,
-	timeout time.Duration, onLine func(string), maxStdout int, stdin []byte) (RunResult, error) {
+	timeout, grace time.Duration, onLine func(string), maxStdout int, stdin []byte) (RunResult, error) {
 
 	if len(argv) == 0 {
 		return RunResult{ExitCode: -1}, fmt.Errorf("procx: 命令为空")
@@ -56,7 +58,7 @@ func execCLI(ctx context.Context, dir string, argv []string, env []string,
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd, group := newGroupCmd(cctx, dir, argv, env)
+	cmd, group := newGroupCmd(cctx, dir, argv, env, grace)
 
 	outLimit := maxStdout
 	if outLimit <= 0 {
@@ -269,6 +271,11 @@ type RunRequest struct {
 	Env []string
 	// Timeout 单次执行超时（0 = 10 分钟缺省）。
 	Timeout time.Duration
+	// Grace 取消/超时后的优雅终止宽限（0 = killGrace 3 秒缺省）。与 Run 形态
+	// WithGrace 同口径：宽限内每 10ms 探活，树死干净立即收手；到期仍有幸存者
+	// SIGKILL 整树（unix 含跨组逃逸后代）；windows 无优雅档，宽限只兜
+	// WaitDelay 管道收口。负数非法（RunDetailed 返回 error，fail-fast）。
+	Grace time.Duration
 	// OnLine 可选 stdout 按行回调（nil = 只缓冲；回调在读取 goroutine 中执行，
 	// 不得阻塞；单行超 maxLineLen 会被丢弃）。回调 panic 由库层收编（runtime#70）：
 	// 本次执行后续行不再回调、stdout 全文仍采集兜底，宿主进程不受影响——
@@ -308,24 +315,34 @@ func (r RunResult) Truncated() bool {
 }
 
 // RunDetailed 以进程组纪律执行外部命令，返回结构化 RunResult（含截断事实，
-// procx#92）。执行纪律：Setpgid 建组 → 超时/取消 TERM 整组 → killGrace 宽限
-// 后 SIGKILL；错误语义——超时/取消可经 errors.Is(err, ErrTimeout/ErrCanceled)
-// 程序化区分，非零退出返回 error（含 stderr 尾巴）且 ExitCode 一并携带。
+// procx#92）。执行纪律：Setpgid 建组 → 超时/取消 TERM 整组并清扫跨组逃逸
+// 后代（与 Run 同一 terminateTree 内核）→ Grace 宽限（缺省 killGrace 3s）
+// 后 SIGKILL 整树；错误语义——超时/取消可经 errors.Is(err, ErrTimeout/
+// ErrCanceled) 程序化区分，非零退出返回 error（含 stderr 尾巴）且 ExitCode
+// 一并携带。
 // 环境恒走 [ChildEnv] 白名单（req.Env 为叠加放行项）——待执行目录里的命令可
 // 执行任意代码，全量环境等于泄漏宿主凭证；与 Run 形态「缺省继承」的威胁模型
 // 区别见包文档。stdout 按行拆分经 [lineWriter]（OnLine 回调 panic 库层收编）。
 func RunDetailed(ctx context.Context, req RunRequest) (RunResult, error) {
+	if req.Grace < 0 {
+		return RunResult{ExitCode: -1}, fmt.Errorf("procx: Grace 不能为负数: %v", req.Grace)
+	}
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
 	req.Timeout = timeout
+	grace := req.Grace
+	if grace == 0 {
+		grace = killGrace
+	}
+	req.Grace = grace
 	env := ChildEnv(req.Env)
 	if req.Executor != nil {
 		req.Env = env
 		return req.Executor.Exec(ctx, req)
 	}
-	return execCLI(ctx, req.Dir, req.Argv, env, timeout, req.OnLine, req.MaxStdout, req.Stdin)
+	return execCLI(ctx, req.Dir, req.Argv, env, timeout, grace, req.OnLine, req.MaxStdout, req.Stdin)
 }
 
 // newCappedBuffer 测试与 execCLI 共用的限容缓冲构造（limit<=0 → maxChildStdout

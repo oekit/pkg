@@ -122,10 +122,12 @@
 //     白名单；TERM→宽限(5s)→KILL，宽限可调；无 OnLine/stdin 面。
 //   - **RunDetailed（agent 族）**：spawn 用户工作目录里待执行的 CLI agent
 //     （claude/codex 类），环境**恒走** ChildEnv 白名单（req.Env 叠加放行）；
-//     超时/取消 TERM 整组→3s→SIGKILL（快速止损口径）；stdout 可按行回调
-//     （OnLine，panic 库层收编）、可喂 stdin、返回结构化 RunResult（含截断
-//     事实布尔）；错误语义带 [ErrTimeout]/[ErrCanceled] sentinel 与本地
-//     deadline 判据（runtime#63）。
+//     超时/取消 TERM 整组 + 跨组逃逸后代清扫（与 Run 同一 terminateTree /
+//     Job Object 内核）→ Grace 宽限（缺省 killGrace 3s，可由
+//     RunRequest.Grace 覆盖）→ SIGKILL 整树；stdout 可按行回调（OnLine，
+//     panic 库层收编）、可喂 stdin、返回结构化 RunResult（含截断事实布尔）；
+//     错误语义带 [ErrTimeout]/[ErrCanceled] sentinel 与本地 deadline 判据
+//     （runtime#63）。
 //
 // 两族共享同一环境纪律单源（[ChildEnv]/[InheritAllExcept]）与同一进程组
 // 落地（group_*.go）；差异只在装配与错误口径。选型：spawn「别人投递来待

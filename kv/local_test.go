@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -11,7 +12,7 @@ import (
 func TestLocalMaxEntriesLRU(t *testing.T) {
 	now := time.Unix(1767225600, 0)
 	ls := NewLocalStore(WithClock(func() time.Time { return now }), WithNoSweep(), WithMaxEntries(3))
-	t.Cleanup(ls.Close)
+	t.Cleanup(func() { _ = ls.Close(context.Background()) })
 	ctx := context.Background()
 
 	for _, k := range []string{"a", "b", "c"} {
@@ -38,7 +39,7 @@ func TestLocalMaxEntriesLRU(t *testing.T) {
 func TestLocalMaxEntriesExpiredFirst(t *testing.T) {
 	now := time.Unix(1767225600, 0)
 	ls := NewLocalStore(WithClock(func() time.Time { return now }), WithNoSweep(), WithMaxEntries(4))
-	t.Cleanup(ls.Close)
+	t.Cleanup(func() { _ = ls.Close(context.Background()) })
 	ctx := context.Background()
 
 	if err := ls.SetString(ctx, "a", "a", 0); err != nil {
@@ -71,7 +72,7 @@ func TestLocalMaxEntriesExpiredFirst(t *testing.T) {
 func TestLocalSweep(t *testing.T) {
 	now := time.Unix(1767225600, 0)
 	ls := NewLocalStore(WithClock(func() time.Time { return now }), WithNoSweep())
-	t.Cleanup(ls.Close)
+	t.Cleanup(func() { _ = ls.Close(context.Background()) })
 	ctx := context.Background()
 
 	if err := ls.SetString(ctx, "ttl", "v", time.Second); err != nil {
@@ -96,7 +97,7 @@ func TestLocalSweep(t *testing.T) {
 // 验证 goroutine 真在跑）。
 func TestLocalDefaultSweepRuns(t *testing.T) {
 	ls := NewLocalStore(WithSweepInterval(20 * time.Millisecond))
-	t.Cleanup(ls.Close)
+	t.Cleanup(func() { _ = ls.Close(context.Background()) })
 	ctx := context.Background()
 	if err := ls.SetString(ctx, "k", "v", 30*time.Millisecond); err != nil {
 		t.Fatal(err)
@@ -111,12 +112,42 @@ func TestLocalDefaultSweepRuns(t *testing.T) {
 	t.Fatal("后台清扫 2s 内未回收过期条目")
 }
 
-// TestLocalClose 后台清扫 goroutine 收口（幂等；Close 后仍可读写）。
+// TestLocalClose 关闭语义（Close(ctx) error + sync.Once 幂等）：停止后台
+// 清扫、清空条目；重复 Close 返回 nil；关闭后全部 Store 操作返回 ErrClosed。
 func TestLocalClose(t *testing.T) {
+	ctx := context.Background()
 	ls := NewLocalStore(WithSweepInterval(time.Hour))
-	ls.Close()
-	ls.Close()
-	if err := ls.SetString(context.Background(), "k", "v", 0); err != nil {
-		t.Fatalf("Close 后应仍可写: %v", err)
+	if err := ls.SetString(ctx, "k", "v", 0); err != nil {
+		t.Fatalf("Close 前应可写: %v", err)
+	}
+	if err := ls.Close(ctx); err != nil {
+		t.Fatalf("首次 Close 应返回 nil: %v", err)
+	}
+	if err := ls.Close(ctx); err != nil {
+		t.Fatalf("重复 Close 应幂等返回 nil: %v", err)
+	}
+	if n := ls.Sweep(); n != 0 {
+		t.Fatalf("Close 后 Sweep 应恒为 0, got %d", n)
+	}
+	if _, found, err := ls.GetString(ctx, "k"); !errors.Is(err, ErrClosed) || found {
+		t.Fatalf("Close 后 GetString 应 ErrClosed, got found=%v err=%v", found, err)
+	}
+	if err := ls.SetString(ctx, "k", "v", 0); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Close 后 SetString 应 ErrClosed, got %v", err)
+	}
+	if n, err := ls.Del(ctx, "k"); !errors.Is(err, ErrClosed) || n != 0 {
+		t.Fatalf("Close 后 Del 应 ErrClosed, got n=%d err=%v", n, err)
+	}
+	if _, found, err := ls.HGetString(ctx, "h", "f"); !errors.Is(err, ErrClosed) || found {
+		t.Fatalf("Close 后 HGetString 应 ErrClosed, got found=%v err=%v", found, err)
+	}
+	if err := ls.HSet(ctx, "h", "f", "v"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Close 后 HSet 应 ErrClosed, got %v", err)
+	}
+	if n, err := ls.HDel(ctx, "h", "f"); !errors.Is(err, ErrClosed) || n != 0 {
+		t.Fatalf("Close 后 HDel 应 ErrClosed, got n=%d err=%v", n, err)
+	}
+	if ok, err := ls.Expire(ctx, "k", time.Minute); !errors.Is(err, ErrClosed) || ok {
+		t.Fatalf("Close 后 Expire 应 ErrClosed, got ok=%v err=%v", ok, err)
 	}
 }

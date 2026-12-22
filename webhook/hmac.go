@@ -1,7 +1,7 @@
 package webhook
 
-// HMAC 验签器家族（#270）：任意算法（crypto.Hash 暴露 sha1/sha256/384/512
-// 全族）/任意 header（含回退链）/可选前缀/hex 或 base64 编码——GitHub
+// HMAC 验签器家族（#270）：算法面限 SHA-256/384/512（弱哈希 SHA-1/SHA-224
+// 构造期 fail-fast 拒绝）/任意 header（含回退链）/可选前缀/hex 或 base64 编码——GitHub
 // sha256=<hex> 双形态、Forgejo/Gitea 裸 hex、非主流平台的自定义约定，全部
 // 落在同一个原语上。
 
@@ -50,7 +50,7 @@ func WithBase64() HMACOption {
 
 // WithSignaturePrefix 签名值前缀（如 GitHub 的 "sha256="）：比对时大小写
 // 不敏感地剥离；前缀在场但不匹配时**不剥离**、交由裸解码失败拒绝——
-// fail-closed（sha1= 的旧签名喂给 sha256 验签器必须死，不能当裸 hex 活）。
+// fail-closed（前缀不匹配的旧签名喂给 sha256 验签器必须死，不能当裸 hex 活）。
 func WithSignaturePrefix(prefix string) HMACOption {
 	return func(v *HMACValidator) {
 		if prefix == "" {
@@ -64,12 +64,13 @@ func WithSignaturePrefix(prefix string) HMACOption {
 // （含各自的时间戳变体与 SignHMAC/SignTimestampHMAC helper）共用同一份——
 // 白名单外的 crypto.Hash panic fail-fast（仓规总则①）。此前五份逐字拷贝，
 // 新增验签器要靠复制粘贴维持口径；收敛后新增第四个验签器零成本继承。
-// sha1/sha224 仅存量平台兼容用，新接入优先 SHA-256 及以上。
+// 弱哈希（SHA-1/SHA-224）不再放行：HMAC 场景下弱摘要已不满足安全基线，
+// 构造期 panic fail-fast（仓规总则①），不提供静默降级路径。
 func mustHMACAlgo(algo crypto.Hash) {
 	switch algo {
-	case crypto.SHA1, crypto.SHA224, crypto.SHA256, crypto.SHA384, crypto.SHA512:
+	case crypto.SHA256, crypto.SHA384, crypto.SHA512:
 	default:
-		panic(fmt.Sprintf("webhook: 不支持的哈希算法 crypto.Hash(%d)——HMAC 家族限 SHA-1/224/256/384/512（fail-fast，仓规总则①）", uint(algo)))
+		panic(fmt.Sprintf("webhook: 不支持的哈希算法 crypto.Hash(%d)——HMAC 家族限 SHA-256/384/512（fail-fast，仓规总则①）", uint(algo)))
 	}
 }
 
@@ -84,9 +85,9 @@ func mustSecret(secret []byte, role string) {
 
 // NewHMACValidator 构造泛型 HMAC 验签器。
 //
-// secret 为空 panic fail-closed（同 mustSecret，#270 纪律第 2 条）。algo 支持
-// crypto.SHA256/crypto.SHA384/crypto.SHA512（sha1/sha224 仅存量平台兼容
-// 用），算法白名单外的值非法 panic；header 为空串非法 panic。
+// secret 为空 panic fail-closed（同 mustSecret，#270 纪律第 2 条）。algo 仅
+// 支持 crypto.SHA256/crypto.SHA384/crypto.SHA512（弱哈希 SHA-1/SHA-224 与
+// 白名单外算法构造期 panic）；header 为空串非法 panic。
 func NewHMACValidator(secret []byte, algo crypto.Hash, header string, opts ...HMACOption) *HMACValidator {
 	mustSecret(secret, "HMAC")
 	mustHMACAlgo(algo)

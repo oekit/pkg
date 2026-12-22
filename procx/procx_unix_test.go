@@ -457,3 +457,49 @@ func TestRun_StdioGrandchildExitCodePreserved(t *testing.T) {
 		t.Fatalf("res.ExitCode = %d, want 3", res.ExitCode)
 	}
 }
+
+// RunDetailed 的跨组逃逸孙进程清扫（与 Run 形态同一 terminateTree 内核）：
+// 孙进程 setpgrp 换出进程组后，ctx 取消仍必须追到并杀死它——此前
+// RunDetailed 的 newGroupCmd 只做纯组击杀，换组孙进程残留（与 Run 的安全
+// 漂移）；统一到 escapee-aware 整树终止后本用例钉住该承诺。
+func TestRunDetailed_CancelKillsCrossGroupGrandchild(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	script, pidfile := crossGroupGrandchildScript(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type outcome struct {
+		res RunResult
+		err error
+	}
+	ch := make(chan outcome, 1)
+	go func() {
+		res, err := RunDetailed(ctx, RunRequest{
+			Argv:    []string{"/bin/sh", "-c", script},
+			Timeout: 30 * time.Second,
+			Grace:   500 * time.Millisecond,
+		})
+		ch <- outcome{res, err}
+	}()
+
+	waitForFile(t, pidfile)
+	gc := readPidFile(t, pidfile)
+	waitOwnGroup(t, gc) // 前置自证：孙进程真的换了组（跨组逃逸）
+	if !pidAlive(gc) {
+		t.Fatal("前置自证失败：孙进程未存活")
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	cancel()
+	select {
+	case out := <-ch:
+		if out.err == nil || !errors.Is(out.err, ErrCanceled) {
+			t.Fatalf("ctx 取消应返回 ErrCanceled，got err=%v", out.err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("RunDetailed 在 ctx 取消后 15s 未返回")
+	}
+	waitPidGone(t, gc, 5*time.Second)
+}

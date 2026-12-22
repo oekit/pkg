@@ -30,11 +30,11 @@
 | `pathx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `jsonrepair` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `httpjson` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
-| `procx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `procx` | Stable | v0.87.0 | Stable：同一 minor 线内只 additive |
 | `shellx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `urlguard` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `cache` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
-| `pagination` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
+| `pagination` | Stable | v0.87.0 | Stable：同一 minor 线内只 additive |
 | `distlock` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `reflectx` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
 | `timex` | Stable | v0.61.0 | Stable：同一 minor 线内只 additive |
@@ -49,7 +49,7 @@
 | `auditchain` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `tarx` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `sse` | Stable | v0.86.0 | Stable：同一 minor 线内只 additive |
-| `webhook` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
+| `webhook` | Stable | v0.87.0 | Stable：同一 minor 线内只 additive |
 | `bufiox` | Stable | v0.61.5 | Stable：同一 minor 线内只 additive |
 | `errors/panictest` | Experimental | v0.71.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `subhub` | Experimental | v0.57.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
@@ -61,7 +61,7 @@
 | `cli` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `pack` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `resumable` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
-| `envx` | Experimental | v0.76.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `envx` | Experimental | v0.87.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `internal/logkv` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
 | `internal/singleflight` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
 | `besteffort` | Experimental | v0.68.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
@@ -69,7 +69,7 @@
 | `timex/clocktest` | Experimental | v0.65.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `seqgate` | Experimental | v0.80.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `procfs` | Experimental | v0.86.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
-| `kv` | Experimental | v0.85.0 | 后端中立 KV 门面（本地/Redis 双后端 + kvtest 契约套件），零生产下游，不承诺兼容 |
+| `kv` | Experimental | v0.87.0 | 后端中立 KV 门面（本地/Redis 双后端 + kvtest 契约套件），零生产下游，不承诺兼容 |
 | `kv/kvtest` | Experimental | v0.85.0 | kv.Store 契约测试套件（cachetest 同形态），不承诺兼容 |
 | `distlock/locallock` | Experimental | v0.84.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 
