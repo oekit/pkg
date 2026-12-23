@@ -2,6 +2,7 @@ package envx
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -81,6 +82,28 @@ func Duration(name string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("envx: 环境变量 %s 的值不是合法时长", name)
 	}
 	return d, nil
+}
+
+// Float 取环境变量的浮点值（#831）。
+//
+// 三态语义与 [Bool] 一致：未设 / 空串 ⇒ 返回缺省 def，无错误；
+// 非法值 ⇒ 返回 (0, error)，错误只报**变量名**，不携值。
+//
+// 严格解析：走 stdlib strconv.ParseFloat(strings.TrimSpace(raw), 64)，
+// 尾部垃圾（如 "0.5abc"）判非法——不走 fmt.Sscanf（会把 "0.5abc" 静默
+// 接受为 0.5）。NaN / ±Inf 一律拒绝（不能作配置值：参与比较恒不等，
+// 序列化也失败，且难在日志里辨别）；十六进制浮点等 ParseFloat 接受的
+// 非常规写法按 ParseFloat 语义放行。
+func Float(name string, def float64) (float64, error) {
+	raw, ok := os.LookupEnv(name)
+	if !ok || raw == "" {
+		return def, nil
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("envx: 环境变量 %s 的值不是合法浮点数", name)
+	}
+	return f, nil
 }
 
 // Int 取环境变量的整数值。

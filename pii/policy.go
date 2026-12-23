@@ -15,7 +15,7 @@ package pii
 //
 // ## 三条不变量
 //
-//  1. **默认三面全开**。新增一个出口面若默认关闭，等于给漏打开后门。
+//  1. **默认四面全开**。新增一个出口面若默认关闭，等于给漏打开后门。
 //  2. **默认策略是 mask，不得改成 block**。block 会打断整条审计链；
 //     把它作为默认值等于「为了不漏打而把链子砍断」，是更严重的失职。
 //     要用 block 必须由宿主显式 SetStrategy 并自行履行阻断。
@@ -41,6 +41,10 @@ const (
 	// SurfaceToolResults 工具返回——独立成面的理由：它会被回灌进下一轮上下文，
 	// 泄漏路径与「给人看」完全不同，用同一处置无法同时满足两边。
 	SurfaceToolResults Surface = "tool_results"
+	// SurfaceAudit 服务端审计/访问日志/事件外发面（#834）——落库文本、访问
+	// 日志外发等「事后留痕」出口：与模型输入/输出不是同一个风险面（留痕文本
+	// 要防的是把 PII 持久化到日志库/第三方），不应被迫复用 SurfaceOutput。
+	SurfaceAudit Surface = "audit"
 )
 
 // ErrUnknownSurface 未登记的敏感面名（宿主配置注入时的 fail-closed）。
@@ -53,9 +57,10 @@ const (
 	surfaceInputBit       SurfaceSet = 1 << iota // bit0
 	surfaceOutputBit                             // bit1
 	surfaceToolResultsBit                        // bit2
+	surfaceAuditBit                              // bit3
 
-	// SurfaceAll 三面全开（缺省值）。
-	SurfaceAll = surfaceInputBit | surfaceOutputBit | surfaceToolResultsBit
+	// SurfaceAll 四面全开（缺省值）。
+	SurfaceAll = surfaceInputBit | surfaceOutputBit | surfaceToolResultsBit | surfaceAuditBit
 )
 
 // SurfaceBit 单个面在集合中的位。
@@ -67,6 +72,8 @@ func SurfaceBit(s Surface) (SurfaceSet, error) {
 		return surfaceOutputBit, nil
 	case SurfaceToolResults:
 		return surfaceToolResultsBit, nil
+	case SurfaceAudit:
+		return surfaceAuditBit, nil
 	}
 	return 0, fmt.Errorf("%w: %q", ErrUnknownSurface, s)
 }
@@ -235,7 +242,7 @@ func validStrategy(s StrategyKind) error {
 type Policy struct {
 	gen       uint64       // 代次，每次替换 +1，供可观测性与调试
 	enabled   bool         // 全局开关（缺省开 = secure by default）
-	surfaces  SurfaceSet   // 面集合（缺省三面全开，见不变量 1）
+	surfaces  SurfaceSet   // 面集合（缺省四面全开，见不变量 1）
 	strategy  StrategyKind // 处置策略（缺省 mask，见不变量 2）
 	digestKey string       // StrategyHash 的 HMAC 密钥（缺省空 = hash 档 fail-closed）
 }

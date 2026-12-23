@@ -277,6 +277,79 @@ func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (
 	return RawResponse{StatusCode: resp.StatusCode, Header: hdr, Body: raw, Truncated: truncated}, nil
 }
 
+// ErrBodyTooLarge DecodeJSON 读到的响应体超过 limit 上限（显式报错，
+// 不静默截断后拿半截 JSON 去解码，#832）。
+var ErrBodyTooLarge = errors.New("httpjson: 响应体超过上限")
+
+// ReadBounded 对**已经收到的** *http.Response 做有界读体（#832）。
+//
+// DoRaw/DoJSON 只接受 [Request] 由本包发送请求；调用方若自己构造并发送了
+// 请求（如统一 lifecycle 客户端返回 *http.Response），拿不到 *http.Response
+// 形态的有界读体出口，只能各写一份 json.NewDecoder(resp.Body).Decode(...)
+// ——无上限、无排空、半截 JSON 当完整报文。本函数是那个出口的补全：
+//
+//   - limit 是读体上限（字节）：<=0 时用包级 maxBody；
+//   - 超过 limit 的部分被截断，并在 [RawResponse.Truncated] 如实标记；
+//   - 剩余响应体按 [drainBody] 排空（上限 drainLimit），让连接可被复用；
+//   - **不判状态码、不解 JSON、不关闭 resp.Body**（由调用方负责 Close）。
+//
+// 传输层读错误返回 err（此时 RawResponse 只带 StatusCode/Header）。
+func ReadBounded(resp *http.Response, limit int64) (RawResponse, error) {
+	if resp == nil {
+		return RawResponse{}, pkgerrors.New("ReadBounded 缺 *http.Response")
+	}
+	if limit <= 0 {
+		limit = maxBody
+	}
+	var hdr http.Header
+	if resp.Header != nil {
+		hdr = resp.Header.Clone()
+	}
+	if resp.Body == nil {
+		return RawResponse{StatusCode: resp.StatusCode, Header: hdr}, pkgerrors.New("ReadBounded 收到 Body 为 nil 的响应")
+	}
+	readLimit := limit
+	if limit < math.MaxInt64 {
+		readLimit = limit + 1
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
+	if err != nil {
+		drainBody(resp.Body)
+		return RawResponse{StatusCode: resp.StatusCode, Header: hdr}, pkgerrors.Wrapf(err, "读取响应失败")
+	}
+	truncated := int64(len(raw)) > limit
+	if truncated {
+		raw = raw[:int(limit)]
+	}
+	drainBody(resp.Body)
+	return RawResponse{StatusCode: resp.StatusCode, Header: hdr, Body: raw, Truncated: truncated}, nil
+}
+
+// DecodeJSON 对已经收到的 *http.Response 做有界读体并解码进 out（#832）。
+//
+// 语义：
+//   - 读体走 [ReadBounded]（limit <=0 用 maxBody，排空剩余响应体复用连接）；
+//   - 超限（Truncated）返回包装 [ErrBodyTooLarge] 的错误，**不**拿半截
+//     JSON 解码；
+//   - 解码走 [decodeOK]：out == nil 或空 body 时跳过解码（与 [DoJSON]
+//     的 #158/#189 语义一致）；
+//   - **不判状态码**（非 2xx 要报错还是解错误体由调用方按自己的语义决定），
+//     **不关闭 resp.Body**（由调用方负责 Close）。
+func DecodeJSON(resp *http.Response, out any, limit int64) error {
+	raw, err := ReadBounded(resp, limit)
+	if err != nil {
+		return err
+	}
+	if raw.Truncated {
+		eff := limit
+		if eff <= 0 {
+			eff = maxBody
+		}
+		return fmt.Errorf("%w: HTTP %d 响应体超过 %d 字节上限", ErrBodyTooLarge, raw.StatusCode, eff)
+	}
+	return decodeOK(raw.Body, out)
+}
+
 // RawResponse 是 DoRaw 的原始响应结果。
 type RawResponse struct {
 	// StatusCode 是 HTTP 状态码（不判 2xx，由调用方按自己的语义映射）。
