@@ -1,3 +1,7 @@
+## [v0.89.0] — 2026-12-24
+
+- feat(envx,httpjson,sse,pii): envx.Float 强类型浮点解析（#831）; httpjson ReadBounded/DecodeJSON 对已有 *http.Response 有界读体解码（#832）; sse 单行上限可经 WithMaxLineBytes 调整（#833）; pii 新增 SurfaceAudit 审计面（#834）
+
 ## [v0.88.1] — 2026-12-23
 
 - fix(procx): 托管失败路径显式处理 Process.Kill 返回值（code_pattern R2 收口）
