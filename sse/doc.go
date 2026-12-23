@@ -53,9 +53,10 @@
 //   - [ParseFrame] / [FrameReader]：把字节流切成帧（event/id/data 三类
 //     字段、注释行、多行 data、三种行终止符 CRLF/CR/LF、跨 chunk 边界）。
 //     [ParseFrame] 逐字节读、**不预读**（同一 reader 上连续调用不丢帧之间
-//     的字节）；[FrameReader] 带缓冲，是长连接的快路径。单行长度固定上限
-//     1 MiB，超限返回 [ErrLineTooLong]（解析面读的是不可信字节流，行缓冲
-//     不无界扩张）。
+//     的字节）；[FrameReader] 带缓冲，是长连接的快路径。单行长度上限缺省
+//     [DefaultMaxLineBytes]（1 MiB），超限返回 [ErrLineTooLong]（解析面读的
+//     是不可信字节流，行缓冲不无界扩张）；上游单行更大时经
+//     [NewFrameReaderWithOptions] + [WithMaxLineBytes] 显式上调（#833）。
 //   - [ClientCursor]：消费侧去重游标，与应答器侧 [Cursor] 对偶——
 //     **ID 严格大于游标才算新事件**，去重状态只有一个最大 ID（O(1) 内存）。
 //   - [AheadOf]：同一判据的纯函数形态（id <= 游标即已消费过，跳过）。

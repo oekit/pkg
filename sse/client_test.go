@@ -430,8 +430,8 @@ func TestParseFrame_UUIDid_游标不动(t *testing.T) {
 // "line too long"），缓冲路径与逐字节路径同判；正好到上限的行不报错。
 func TestReadLine_超限报错(t *testing.T) {
 	const prefix = "data: "
-	over := prefix + strings.Repeat("a", maxLineLen-len(prefix)+1) // 行长 = 上限 + 1
-	exact := prefix + strings.Repeat("a", maxLineLen-len(prefix))  // 行长 = 上限
+	over := prefix + strings.Repeat("a", DefaultMaxLineBytes-len(prefix)+1) // 行长 = 上限 + 1
+	exact := prefix + strings.Repeat("a", DefaultMaxLineBytes-len(prefix))  // 行长 = 上限
 
 	// 缓冲读路径（FrameReader）。
 	fr := NewFrameReader(strings.NewReader(over + "\n\n"))
@@ -449,14 +449,58 @@ func TestReadLine_超限报错(t *testing.T) {
 		t.Fatalf("逐字节读超限应报 ErrLineTooLong，实际 %v", err)
 	}
 
-	// 边界：行长正好等于上限不报错（上限是 maxLineLen 字节，不是 maxLineLen-1）。
+	// 边界：行长正好等于上限不报错（上限是 DefaultMaxLineBytes 字节，不是 DefaultMaxLineBytes-1）。
 	f, err := ParseFrame(strings.NewReader(exact + "\n\n"))
 	if err != nil {
 		t.Fatalf("行长正好到上限不应报错：%v", err)
 	}
-	if !f.HasData || len(f.Data) != maxLineLen-len(prefix) {
+	if !f.HasData || len(f.Data) != DefaultMaxLineBytes-len(prefix) {
 		t.Fatalf("边界行解析不符：HasData=%v len=%d", f.HasData, len(f.Data))
 	}
+}
+
+// WithMaxLineBytes 覆盖单行上限（#833）：缺省 1 MiB 上调后大 payload 单行
+// 不再 ErrLineTooLong，超过自定义上限仍报错；非正数构造期 panic fail-fast。
+func TestFrameReader_WithMaxLineBytes(t *testing.T) {
+	const prefix = "data: "
+	line := prefix + strings.Repeat("a", 10) // 行长 16
+
+	// 上限 8：16 字节行超限。
+	fr := NewFrameReaderWithOptions(strings.NewReader(line+"\n\n"), WithMaxLineBytes(8))
+	if _, err := fr.ReadFrame(); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("超过自定义上限应报 ErrLineTooLong，实际 %v", err)
+	}
+
+	// 上限 16：正好到上限不报错，内容完整。
+	fr = NewFrameReaderWithOptions(strings.NewReader(line+"\n\n"), WithMaxLineBytes(16))
+	f, err := fr.ReadFrame()
+	if err != nil {
+		t.Fatalf("自定义上限内不应报错：%v", err)
+	}
+	if !f.HasData || f.Data != strings.Repeat("a", 10) {
+		t.Fatalf("解析结果不符：%+v", f)
+	}
+
+	// 上调到超过 1 MiB：缺省会判红的行在自定义上限下通过。
+	big := prefix + strings.Repeat("b", DefaultMaxLineBytes+1)
+	fr = NewFrameReaderWithOptions(strings.NewReader(big+"\n\n"), WithMaxLineBytes(DefaultMaxLineBytes+64))
+	if f, err = fr.ReadFrame(); err != nil {
+		t.Fatalf("上调上限后大 payload 不应报错：%v", err)
+	}
+	if len(f.Data) != DefaultMaxLineBytes+1 {
+		t.Fatalf("大 payload 长度不符：%d", len(f.Data))
+	}
+
+	// 缺省构造仍是 1 MiB（不因新增选项放宽）。
+	if _, err = NewFrameReader(strings.NewReader(big + "\n\n")).ReadFrame(); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("缺省上限应仍为 1 MiB，实际 %v", err)
+	}
+
+	// 非法值 fail-fast；nil 选项跳过。
+	assertPanic(t, "WithMaxLineBytes(0)", func() {
+		_ = NewFrameReaderWithOptions(strings.NewReader(""), WithMaxLineBytes(0))
+	})
+	_ = NewFrameReaderWithOptions(strings.NewReader(""), nil)
 }
 
 func TestParseFrame_构造期failFast(t *testing.T) {

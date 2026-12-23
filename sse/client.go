@@ -79,19 +79,58 @@ type Frame struct {
 //	    handle(f)
 //	}
 //
-// 单行长度有固定上限（1 MiB）：超限 [ReadFrame]/[ParseFrame] 返回
+// 单行长度有上限（缺省 [DefaultMaxLineBytes] = 1 MiB，可经
+// [WithMaxLineBytes] 调整）：超限 [ReadFrame]/[ParseFrame] 返回
 // [ErrLineTooLong]，网络直连的解析面不接受无界行长导致的无界内存。
 type FrameReader struct {
-	src byteSource
+	src     byteSource
+	maxLine int
 }
 
-// NewFrameReader 建立帧读取器。r 为 nil 时 panic（构造期 fail-fast，
-// 仓规总则①——与 [ReplaySince] 的 nil replay 同口径）。
+// DefaultMaxLineBytes 单行字节上限缺省值：1 MiB。
+//
+// 取值理由（按仓规「跨区间取值须声明理由」）：网络直连的解析面读的是
+// **不可信字节流**，行缓冲无上限即可被对端撑爆内存。1 MiB 与仓内既有
+// 行级水位同口径（procx 的 maxLineLen、bufiox 的 tailMaxLineSize 均为
+// 1<<20），SSE 的 id/event/data 单行远低于此——正常流量不感知。
+// 上游单行可能更大（长文本增量、base64 附件等）时用 [WithMaxLineBytes]
+// 显式上调（#833）。
+const DefaultMaxLineBytes = 1 << 20 // 1 MiB
+
+// FrameReaderOption FrameReader 的构造选项（仓规禁裸 Option）。
+type FrameReaderOption func(*FrameReader)
+
+// WithMaxLineBytes 覆盖单行字节上限（缺省 [DefaultMaxLineBytes]）。
+// n 必须为正数，否则构造期 panic fail-fast（仓规总则①）。
+func WithMaxLineBytes(n int) FrameReaderOption {
+	return func(fr *FrameReader) {
+		if n <= 0 {
+			panic("sse: WithMaxLineBytes 上限必须为正数（fail-fast，仓规总则①）")
+		}
+		fr.maxLine = n
+	}
+}
+
+// NewFrameReader 建立帧读取器（单行上限为 [DefaultMaxLineBytes]）。
+// r 为 nil 时 panic（构造期 fail-fast，仓规总则①——与 [ReplaySince] 的
+// nil replay 同口径）。
 func NewFrameReader(r io.Reader) *FrameReader {
+	return NewFrameReaderWithOptions(r)
+}
+
+// NewFrameReaderWithOptions 建立帧读取器并应用选项（如 [WithMaxLineBytes]
+// 上调单行上限，#833）。r 为 nil 时 panic（构造期 fail-fast）。
+func NewFrameReaderWithOptions(r io.Reader, opts ...FrameReaderOption) *FrameReader {
 	if r == nil {
 		panic("sse: NewFrameReader 缺 io.Reader（fail-fast，仓规总则①）")
 	}
-	return &FrameReader{src: bufio.NewReader(r)}
+	fr := &FrameReader{src: bufio.NewReader(r), maxLine: DefaultMaxLineBytes}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(fr)
+		}
+	}
+	return fr
 }
 
 // ParseFrame 从 r 读一帧 SSE 消息。
@@ -105,7 +144,7 @@ func ParseFrame(r io.Reader) (Frame, error) {
 	if r == nil {
 		panic("sse: ParseFrame 缺 io.Reader（fail-fast，仓规总则①）")
 	}
-	return parseFrame(&singleByteReader{r: r})
+	return parseFrame(&singleByteReader{r: r}, DefaultMaxLineBytes)
 }
 
 // ReadFrame 读一帧。
@@ -113,10 +152,16 @@ func ParseFrame(r io.Reader) (Frame, error) {
 // 帧边界：以空行分隔（SSE 规范的事件分帧符）。空块（既无 data、无 id、
 // 无 event、无注释）按规范忽略并继续读下一块。流末尾没有空行收尾的残块
 // 按规范丢弃并返回 io.EOF（WHATWG SSE：EOF 时待处理数据一律丢弃）。
-func (fr *FrameReader) ReadFrame() (Frame, error) { return parseFrame(fr.src) }
+func (fr *FrameReader) ReadFrame() (Frame, error) {
+	maxLine := fr.maxLine
+	if maxLine <= 0 {
+		maxLine = DefaultMaxLineBytes
+	}
+	return parseFrame(fr.src, maxLine)
+}
 
 // parseFrame 是 [FrameReader.ReadFrame] 与 [ParseFrame] 的共同内核。
-func parseFrame(src byteSource) (Frame, error) {
+func parseFrame(src byteSource, maxLine int) (Frame, error) {
 	for {
 		var (
 			frame        Frame
@@ -124,7 +169,7 @@ func parseFrame(src byteSource) (Frame, error) {
 			commentLines []string
 		)
 		for {
-			line, err := readLine(src)
+			line, err := readLine(src, maxLine)
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					// 流末尾：按规范丢弃未分帧的残块。
@@ -179,18 +224,10 @@ func parseFrame(src byteSource) (Frame, error) {
 	}
 }
 
-// maxLineLen 单行字节上限：1 MiB。
-//
-// 取值理由（按仓规「跨区间取值须声明理由」）：网络直连的解析面读的是
-// **不可信字节流**，行缓冲无上限即可被对端撑爆内存。1 MiB 与仓内既有
-// 行级水位同口径（procx 的 maxLineLen、bufiox 的 tailMaxLineSize 均为
-// 1<<20），SSE 的 id/event/data 单行远低于此——正常流量不感知。
-const maxLineLen = 1 << 20 // 1 MiB
-
-// ErrLineTooLong 单行超过 [maxLineLen]（1 MiB）上限：解析面立即报错
-// 中止，不继续无界缓冲。文案含 "line too long" 语义（便于对端/日志侧
-// 检索），errors.Is 可判。
-var ErrLineTooLong = errors.New("sse: line too long（单行超过 1 MiB 上限，拒绝无界缓冲）")
+// ErrLineTooLong 单行超过上限（缺省 [DefaultMaxLineBytes] 1 MiB，可经
+// [WithMaxLineBytes] 调整）：解析面立即报错中止，不继续无界缓冲。
+// 文案含 "line too long" 语义（便于对端/日志侧检索），errors.Is 可判。
+var ErrLineTooLong = errors.New("sse: line too long（单行超过上限，拒绝无界缓冲）")
 
 // readLine 读一行：按 SSE 规范的三种行终止符（CRLF / LF / CR）切分，返回
 // 不含终止符的行内容。
@@ -198,9 +235,12 @@ var ErrLineTooLong = errors.New("sse: line too long（单行超过 1 MiB 上限�
 // 行尾无终止符时（流末尾残行）返回内容与 nil error；下一次调用返回
 // io.EOF。
 //
-// 行长超过 [maxLineLen]（1 MiB）时返回 [ErrLineTooLong]（缓冲在上限处
-// 停止增长，不随对端输入无界扩张）。
-func readLine(src byteSource) (string, error) {
+// 行长超过 maxLine 时返回 [ErrLineTooLong]（缓冲在上限处停止增长，
+// 不随对端输入无界扩张）。
+func readLine(src byteSource, maxLine int) (string, error) {
+	if maxLine <= 0 {
+		maxLine = DefaultMaxLineBytes
+	}
 	var buf []byte
 	for {
 		c, err := src.ReadByte()
@@ -224,8 +264,8 @@ func readLine(src byteSource) (string, error) {
 			}
 			return string(buf), nil
 		default:
-			if len(buf) >= maxLineLen {
-				return "", fmt.Errorf("%w（上限 %d 字节）", ErrLineTooLong, maxLineLen)
+			if len(buf) >= maxLine {
+				return "", fmt.Errorf("%w（上限 %d 字节）", ErrLineTooLong, maxLine)
 			}
 			buf = append(buf, c)
 		}
