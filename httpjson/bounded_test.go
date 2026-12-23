@@ -78,8 +78,8 @@ func TestDecodeJSON(t *testing.T) {
 	// 正常解码。
 	var got payload
 	resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"name":"ok"}`))}
-	if err := DecodeJSON(resp, &got, 1024); err != nil {
-		t.Fatalf("DecodeJSON 报错: %v", err)
+	if derr := DecodeJSON(resp, &got, 1024); derr != nil {
+		t.Fatalf("DecodeJSON 报错: %v", derr)
 	}
 	if got.Name != "ok" {
 		t.Fatalf("解码结果 = %+v, want name=ok", got)
@@ -98,12 +98,12 @@ func TestDecodeJSON(t *testing.T) {
 
 	// 空 body / out==nil 跳过解码（与 DoJSON #158/#189 同口径）。
 	resp = &http.Response{StatusCode: 204, Body: io.NopCloser(strings.NewReader(""))}
-	if err := DecodeJSON(resp, &got, 1024); err != nil {
-		t.Fatalf("空 body 应跳过解码: %v", err)
+	if derr := DecodeJSON(resp, &got, 1024); derr != nil {
+		t.Fatalf("空 body 应跳过解码: %v", derr)
 	}
 	resp = &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("not-json"))}
-	if err := DecodeJSON(resp, nil, 1024); err != nil {
-		t.Fatalf("out==nil 应跳过解码: %v", err)
+	if derr := DecodeJSON(resp, nil, 1024); derr != nil {
+		t.Fatalf("out==nil 应跳过解码: %v", derr)
 	}
 
 	// 非法 JSON 报「响应解析失败」包装错误。
