@@ -58,8 +58,8 @@ import (
 //	    世代已推进即放弃——写后失效不被在途回源击穿（回归见本包
 //	    invalidation_race_test.go）。该能力已外置为可选接口 InvalidationGuard
 //	    （GenerationSnapshot/SetIfUnchanged）：组合层（如 data/twolevel 的
-//	    L1 回填）经类型断言探测选用，缺失时退回裸 Set 并在组合层文档写明
-//	    残余窗口；
+//	    L1 回填）在构造期强制要求该接口，缺失即返回 error 拒绝装配
+//	    （fail-fast，不再退回裸 Set）；
 //	  - 复核写入档（Redis 后端，redisx#303）：Del/Set 族写面同管道 bump
 //	    世代键，回填经 Lua 代数比对（gen 未变才 SET，变了整笔放弃）——
 //	    见 redisx/cache/generation.go 及其 backfill_race_test.go。
@@ -373,7 +373,7 @@ type Generation uint64
 //
 // 用法（组合层 L1 回填守卫的标准时序）：
 //
-//	var g InvalidationGuard[T] // 类型断言探测；缺失退回裸 Set（组合层文档写明）
+//	var g InvalidationGuard[T] // 组合层构造期断言持有；缺失即返回 error（fail-fast）
 //	gen, err := g.GenerationSnapshot(ctx, key) // 回源/L2 读之前捕获
 //	// ... Source / L2 读 ...
 //	ok, err := g.SetIfUnchanged(ctx, key, val, gen) // 世代未变才写

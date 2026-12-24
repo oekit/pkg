@@ -263,7 +263,7 @@ func (c *LocalCache[T]) generation(key string) uint64 {
 
 // GenerationSnapshot 捕获 key 当前世代快照（InvalidationGuard 能力实现，
 // 2026-12-02 第七轮审计·数据族 条目 1——#200 世代机制的导出形态，供组合层
-// 如 data/twolevel 的 L1 回填经类型断言探测选用）。
+// 如 data/twolevel 的 L1 回填在构造期强制要求并持有——缺失即 fail-fast 拒绝装配）。
 // 世代由一切写路径推进（见 bumpGen）；从未写过的 key 初始快照为 0 值
 // Generation，Clear 之后空键快照为当前 Clear 世代令牌（非 0，使 Clear 前
 // 捕获的 0 同样失效）。内存实现恒返回 nil error。
