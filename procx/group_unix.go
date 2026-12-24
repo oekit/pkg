@@ -17,10 +17,9 @@ type unixGroup struct{ cmd *exec.Cmd }
 // newGroupCmd 建组装配：Setpgid 让子进程成为新组的组长，于是它的所有
 // 后代都落在同一个 pgid 下，`kill(-pid, sig)` 一次送达整棵树。
 //
-// 取消/超时与 Run 形态统一走 [terminateTree]（跨组逃逸后代清扫 + TERM →
-// grace 轮询 → KILL），宽限由调用方从 RunRequest.Grace 传入（缺省
-// killGrace）；WaitDelay = grace + 1s 与 Run 的 newCmd 同口径，给逃逸清扫
-// 与 KILL 档留出收口窗口后再强关管道。
+// 取消/超时与 Run 形态共用同一装配内核 [armTreeTermination]（跨组逃逸后代
+// 清扫 + TERM → grace 轮询 → KILL），宽限由调用方从 RunRequest.Grace 传入
+// （缺省 killGrace）。
 func newGroupCmd(cctx context.Context, dir string, argv, env []string, grace time.Duration) (*exec.Cmd, processGroup) {
 	//nolint:gosec // G204：本包职责即执行外部命令，argv 调用方装配（无 shell、直传 exec，注入面在 RunRequest 文档声明）
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
@@ -28,17 +27,9 @@ func newGroupCmd(cctx context.Context, dir string, argv, env []string, grace tim
 		cmd.Dir = dir
 	}
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	armTreeTermination(cmd, grace)
 
 	g := &unixGroup{cmd: cmd}
-	// CommandContext 缺省在 ctx done 时直接 SIGKILL leader，会抢在宽限前面——
-	// 用 cmd.Cancel 接管为 escapee-aware 的整树终止（与 Run 的 newCmd 同一
-	// 内核 terminateTree：TERM 整组 + 跨组逃逸后代 → grace 轮询 → KILL）。
-	cmd.Cancel = func() error {
-		terminateTree(cmd, grace)
-		return nil
-	}
-	cmd.WaitDelay = grace + time.Second
 	return cmd, g
 }
 
@@ -49,18 +40,19 @@ func (g *unixGroup) kill(mode killMode) error {
 	if g.cmd.Process == nil {
 		return errGroupGone
 	}
-	sig := syscall.SIGTERM
 	switch mode {
 	case killGraceful:
 		// 默认即 SIGTERM（礼）
-	case killForceful:
-		sig = syscall.SIGKILL
+		err := syscall.Kill(-g.cmd.Process.Pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			return errGroupGone
+		}
+		return err
+	default: // killForceful
+		// 兜底清树与 Run 形态的 reap 同源 sweepGroup：SIGKILL 整组，
+		// ESRCH（组已空）按收场完成对待。
+		return sweepGroup(g.cmd.Process.Pid)
 	}
-	err := syscall.Kill(-g.cmd.Process.Pid, sig)
-	if errors.Is(err, syscall.ESRCH) {
-		return errGroupGone
-	}
-	return err
 }
 
 // close unix 侧无平台资源需要释放。
