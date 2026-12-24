@@ -1,3 +1,7 @@
+## [v0.90.0] — 2026-12-25
+
+- feat(cache): MGetExOrMGet 批量能力探测单源——对位 GetExOrGet（pkg#839）
+
 ## [v0.89.2] — 2026-12-25
 
 - docs(cache): InvalidationGuard 组合层口径订正——构造期强制要求（缺失 fail-fast 返回 error），不再退回裸 Set（pkg#839）
