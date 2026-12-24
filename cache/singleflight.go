@@ -493,20 +493,7 @@ func (sf *SingleFlightCache[T]) Stats() Stats {
 // 内层既无 HitGetter 也无 PeekGetter 时无法区分二者，nil 真值命中仍会
 // 退化成缺席（能力缺失是内层的事实；需要严格语义时不要包装这类后端）。
 func (sf *SingleFlightCache[T]) MGet(ctx context.Context, keys ...string) (map[string]*T, error) {
-	if bg, ok := sf.inner.(BatchGetter[T]); ok {
-		return bg.MGet(ctx, keys...)
-	}
-	out := make(map[string]*T, len(keys))
-	for _, key := range keys {
-		v, hit, err := sf.GetEx(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		if hit {
-			out[key] = v
-		}
-	}
-	return out, nil
+	return MGetExOrMGet(ctx, sf.inner, keys...)
 }
 
 // MGetEx 批量获取并区分「未命中」与「命中但值为 nil」（BatchHitGetter 能力
@@ -514,16 +501,16 @@ func (sf *SingleFlightCache[T]) MGet(ctx context.Context, keys ...string) (map[s
 // 对**每个请求键**各给一条 BatchEntry（缺席键 Hit=false），nil 真值命中在
 // 内层能区分时如实给 Hit=true。
 func (sf *SingleFlightCache[T]) MGetEx(ctx context.Context, keys ...string) (map[string]BatchEntry[T], error) {
-	if bhg, ok := sf.inner.(BatchHitGetter[T]); ok {
-		return bhg.MGetEx(ctx, keys...)
+	hits, err := MGetExOrMGet(ctx, sf.inner, keys...)
+	if err != nil {
+		return nil, err
 	}
 	out := make(map[string]BatchEntry[T], len(keys))
 	for _, key := range keys {
-		v, hit, err := sf.GetEx(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		out[key] = BatchEntry[T]{Value: v, Hit: hit}
+		out[key] = BatchEntry[T]{}
+	}
+	for key, v := range hits {
+		out[key] = BatchEntry[T]{Value: v, Hit: true}
 	}
 	return out, nil
 }
