@@ -1,3 +1,9 @@
+## [v0.89.1] — 2026-12-24
+
+- - refactor(procx): Run/RunDetailed 两族树终止装配与退出清组收编单源——armTreeTermination（unix，Setpgid/Cancel/WaitDelay 三件套此前 newCmd/newGroupCmd 各抄一份）、sweepGroup（SIGKILL 清组字面量单源）、armWaitDelay（windows WaitDelay 口径单源）；纯内部收编零 API 变化（procx 双执行器合并，Round-3 遗留项）。cache 9 可选接口收编设计评审开单 #839（评审 issue，本版不含实现）
+
+关联问题单：pkg#839。
+
 ## [v0.89.0] — 2026-12-24
 
 - feat(envx,httpjson,sse,pii): envx.Float 强类型浮点解析（#831）; httpjson ReadBounded/DecodeJSON 对已有 *http.Response 有界读体解码（#832）; sse 单行上限可经 WithMaxLineBytes 调整（#833）; pii 新增 SurfaceAudit 审计面（#834）
