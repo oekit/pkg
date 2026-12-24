@@ -25,15 +25,30 @@ func (*treeState) release()      {}
 func newCmd(ctx context.Context, name string, args []string, grace time.Duration) (*exec.Cmd, *treeState) {
 	ctx = contextx.OrBackground(ctx)               // nil ctx 兜底单源（#529 收割；仓规总则②）
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G702:执行调用方给定命令是本库核心职能（进程执行原语），name/args 由调用方显式提供
+	armTreeTermination(cmd, grace)
+	return cmd, &treeState{}
+}
+
+// armTreeTermination 是 Run 与 RunDetailed 两族**共用**的树终止装配
+// （procx 双执行器收编：此前 Setpgid/Cancel/WaitDelay 三件套在
+// newCmd 与 newGroupCmd 各抄一份，修一处漏一处的风险面）：
+//   - Setpgid 让子进程自立进程组（「整组」的根基）；
+//   - Cancel 接管 os/exec 缺省的「ctx done 即 SIGKILL leader」——改为
+//     terminateTree 的 escapee-aware 整树终止（TERM 整组 + 跨组逃逸后代 →
+//     宽限轮询 → KILL）；
+//   - WaitDelay = grace + 1s：孙进程会继承 stdio 管道，不给 WaitDelay 的话
+//     Wait 会等到所有管道持有者退出；宽限 + 1s 给逃逸清扫与 KILL 档留出
+//     收口窗口后再强关管道（管道数据截断由调用方容忍）。
+//
+// 调用方保证 ctx 已做 nil 兜底（Run 形态在 newCmd 入口、RunDetailed 在
+// RunDetailed 入口各做一次，语义单源 contextx.OrBackground）。
+func armTreeTermination(cmd *exec.Cmd, grace time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		terminateTree(cmd, grace)
 		return nil
 	}
-	// 孙进程会继承 stdio 管道：不给 WaitDelay 的话 Wait 会等到所有管道
-	// 持有者退出。宽限 + 1s 后强制收口（管道数据截断由调用方容忍）。
 	cmd.WaitDelay = grace + time.Second
-	return cmd, &treeState{}
 }
 
 // terminateTree 执行两档收场：
@@ -84,9 +99,18 @@ func (*treeState) reap(cmd *exec.Cmd) {
 	if p == nil || cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
 		return
 	}
-	if groupExists(p.Pid) { // decorate 恒 Setpgid ⇒ pgid=pid
-		_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+	_ = sweepGroup(p.Pid) // decorate 恒 Setpgid ⇒ pgid=pid
+}
+
+// sweepGroup 退出后清组内核（Run 的 treeState.reap 与 RunDetailed 的
+// unixGroup.kill(killForceful) 单源——此前两份 SIGKILL 字面量各自维护）：
+// 对整组发无宽限 SIGKILL；ESRCH = 组已空，按收场完成对待（返回 nil）。
+func sweepGroup(pgid int) error {
+	err := syscall.Kill(-pgid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
 	}
+	return err
 }
 
 // deliverAll 给「整组 + 全部逃逸者」发信号。

@@ -65,7 +65,7 @@ func newGroupCmd(cctx context.Context, dir string, argv, env []string, grace tim
 		}
 		return err
 	}
-	cmd.WaitDelay = grace + time.Second
+	armWaitDelay(cmd, grace)
 	return cmd, g
 }
 

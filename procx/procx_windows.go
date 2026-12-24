@@ -113,9 +113,17 @@ func newCmd(ctx context.Context, name string, args []string, grace time.Duration
 	st := &treeState{}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Cancel = func() error { return st.cancel(cmd) }
-	// 整树强制收口（Job/taskkill 已覆盖树成员，但管道持有者兜底仍需要）
-	cmd.WaitDelay = grace + time.Second
+	armWaitDelay(cmd, grace)
 	return cmd, st
+}
+
+// armWaitDelay 是 Run 与 RunDetailed 两族**共用**的 WaitDelay 口径
+// （与 unix 侧 armTreeTermination 对齐的收口件）：整树强制收口已由
+// Job/taskkill 覆盖树成员，但孙进程继承 stdio 管道的持有者兜底仍需要——
+// grace + 1s 后强关管道，Wait 才不会等所有管道持有者退出（管道数据
+// 截断由调用方容忍）。
+func armWaitDelay(cmd *exec.Cmd, grace time.Duration) {
+	cmd.WaitDelay = grace + time.Second
 }
 
 // arm 把子进程挂入 Job（Run 形态专属，Start 后立即调用）。
