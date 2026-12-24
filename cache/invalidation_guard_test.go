@@ -2,7 +2,7 @@ package cache
 
 // InvalidationGuard 可选能力接口的 LocalCache 实现语义测试（2026-12-02 第七轮
 // 审计·数据族 条目 1）：#200 私有世代机制的导出形态——组合层（如 data/twolevel
-// 的 L1 回填）经类型断言探测选用。本文件钉实现契约：捕获-条件写入的放行/放弃
+// 的 L1 回填）在构造期强制要求并持有（缺失即 fail-fast 拒绝装配）。本文件钉实现契约：捕获-条件写入的放行/放弃
 // 两分支与「纯无操作」副作用零容忍。失效交错回归见 invalidation_race_test.go。
 
 import (
