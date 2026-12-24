@@ -138,6 +138,27 @@ grep -A3 'pkg: <包名>' api-lifecycle.yaml
 ```
 
 
+## cache 可选能力接口（#839 设计评审结论）
+
+`pkg/cache` 在核心 `Cache[T]`/`CacheAside[T]` 之外有 9 个可选能力接口。2026-12-24
+设计评审结论：**9 个全部保留（不删除、不合并）**。能力探测统一走两个单源入口，
+消费方不要手写「类型断言 + 降级」链：
+
+- 单键：`GetExOrGet(ctx, c, key)` → `(值, hit, err)`（探测顺序 PeekGetter → HitGetter → Get）
+- 批量：`MGetExOrMGet(ctx, c, keys...)` → `map[string]*T`（探测顺序 BatchGetter → BatchHitGetter → 逐键 GetExOrGet；**键在场 = 命中**，nil 真值命中同样在场）
+
+| 可选接口 | 职责 | 消费方（矩阵内 / 跨 org） | 结论 |
+|---|---|---|---|
+| `BatchGetter[T]` | 批量取 MGet | `data/cached`、`data/twolevel`、`redisx` RedisCache 实现 | 保留 |
+| `Sweeper` | 手动清扫过期条目 | `cachetest` 契约变体；跨 org go-git-platform cleanup（经装饰器转发） | 保留 |
+| `HitGetter[T]` | GetEx 区分未命中与 nil 真值命中 | `data/cached`、`GetExOrGet` 单源；跨 org go-git-platform | 保留 |
+| `BatchHitGetter[T]` | MGetEx 批量逐键 Hit 标志 | `cachetest` 契约变体 / 门面转发；矩阵内零生产直调 | 保留（与 BatchGetter 差在返回形态，合并即 BREAKING） |
+| `PeekGetter[T]` | 非删除式读（过期条目不删） | `pkg/distlock`、`SingleFlightCache.peek`、`GetExOrGet` 首选；跨 org go-git-platform | 保留（stale-if-error 前提，不可合并） |
+| `NXSetter[T]` | 原子 SetNX | `cachetest` 契约变体 / 装饰器 fail-loud 转发 | 保留 |
+| `StatsProvider` | 命中率/容量观测快照 | `cachetest` 契约变体；跨 org go-git-platform 依赖 `cache.Stats` 口径 | 保留 |
+| `SourceInjector[T]` | 按调用注入回源函数 | 跨 org bianque（`GetOrLoadWithSource` 两处）、octopus（`GetOrLoadWithSourceTTLKeyed`） | 保留（跨 org 生产消费，不可删） |
+| `InvalidationGuard[T]` | 回填世代守卫（GenerationSnapshot/SetIfUnchanged） | `data/twolevel` v0.30.0 起构造期强制要求（缺失返回 error，无裸 Set 退化） | 保留 |
+
 ## 矩阵总览（23 活跃模块，自动生成）
 
 | 模块 | 内容 | 矩阵内依赖 |

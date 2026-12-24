@@ -66,3 +66,7 @@
 
 ## 本仓范围
 
+### cache 可选能力接口（pkg#839 设计评审结论）
+- 9 个可选能力接口全部保留（不删除、不合并；逐接口结论与消费方清单见 README「cache 可选能力接口」）。
+- 能力探测只走单源入口：单键 `GetExOrGet`、批量 `MGetExOrMGet`——新增降级读必须复用它们，禁止手写 BatchGetter/BatchHitGetter/HitGetter 类型断言降级链。
+
