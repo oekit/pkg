@@ -1,3 +1,7 @@
+## [v0.89.2] — 2026-12-25
+
+- docs(cache): InvalidationGuard 组合层口径订正——构造期强制要求（缺失 fail-fast 返回 error），不再退回裸 Set（pkg#839）
+
 ## [v0.89.1] — 2026-12-24
 
 - - refactor(procx): Run/RunDetailed 两族树终止装配与退出清组收编单源——armTreeTermination（unix，Setpgid/Cancel/WaitDelay 三件套此前 newCmd/newGroupCmd 各抄一份）、sweepGroup（SIGKILL 清组字面量单源）、armWaitDelay（windows WaitDelay 口径单源）；纯内部收编零 API 变化（procx 双执行器合并，Round-3 遗留项）。cache 9 可选接口收编设计评审开单 #839（评审 issue，本版不含实现）
