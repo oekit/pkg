@@ -5,6 +5,7 @@ package procx
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"syscall"
 	"time"
@@ -99,7 +100,12 @@ func (*treeState) reap(cmd *exec.Cmd) {
 	if p == nil || cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
 		return
 	}
-	_ = sweepGroup(p.Pid) // decorate 恒 Setpgid ⇒ pgid=pid
+	// decorate 恒 Setpgid ⇒ pgid=pid。清组错误（ESRCH 外的 Kill 失败）如实
+	// 记日志：reap 是 best-effort 收场，失败不阻断调用方，但组内幸存者按
+	// 泄漏论处——静默忽略等于掩盖泄漏事实（code_pattern R2，audit 2026-12-24）。
+	if err := sweepGroup(p.Pid); err != nil {
+		slog.Default().Warn("procx: reap 清进程组失败，组内幸存者未清", "pgid", p.Pid, "err", err)
+	}
 }
 
 // sweepGroup 退出后清组内核（Run 的 treeState.reap 与 RunDetailed 的
