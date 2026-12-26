@@ -1,3 +1,9 @@
+## [v0.92.0] — 2026-12-26
+
+- feat(procfs): ParsePressure 解析并暴露 PSI 标准字段 avg60——PressureValues 增 Avg60 并纳入必填键校验，文档/单测同步（#908）
+
+关联问题单：pkg#908。
+
 ## [v0.91.0] — 2026-12-26
 
 - 修复 cache Checker 共享刷新上界与 GenerationSnapshot 墓碑压缩、新增 TenantKeyHash；procx WaitOrKill 收尸上界与 Windows 环境白名单大小写；locallock 取消 ctx/超时上界/nil ctx；shellx 进程替换与续行重定向；httpjson 超限 ErrBodyTooLarge 与重试隔离；sse BOM 剥离；webhook RFC5424 净化；urlguard 尾点 FQDN；resumable MaxInt64 溢出；pii 身份证 X 校验位与键冲突后缀；envx 重复键纪律；kv 清扫走 gosafe；stringx/mathx/convert/container/cli/procfs 边界修复（#849 #850 #851 #852 #853 #854 #855 #856 #857 #858 #859 #860 #861 #862 #863 #864 #866 #867 #868 #869 #870 #871 #872 #873 #874 #875 #876 #877 #879）
