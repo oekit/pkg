@@ -6,7 +6,8 @@ import (
 )
 
 // KVLine 是 `label key=value key=value ...` 形态的一行解析结果
-// （PSI 文件就是该形态：`some avg10=0.00 avg300=0.00 avg_total=0.00`）。
+// （PSI 文件就是该形态：`some avg10=0.00 avg60=0.00 avg300=0.00 total=0.00`；
+// 字段名是 total，与 pressure.go 同口径，avg_total 历史别名会被 ParsePressure 拒绝）。
 type KVLine struct {
 	Label  string
 	Fields map[string]string
