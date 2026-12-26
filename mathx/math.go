@@ -67,7 +67,14 @@ func DivisionN(dividend, divisor float64, n int) float64 {
 // math.Round(+Inf)=+Inf、+Inf/times=+Inf，而 ParseFloat("+Inf") 竟解析成功
 // （err=nil），±Inf 此前被当成合法浮点值原样返回——原值被静默丢弃替换成
 // ±Inf，金额/指标进库不报错（#317）。
+//
+// 负精度（n < 0）panic（#872，与 [DivisionN] / [ToFixed] 同口径 fail-fast；
+// 此前未声明、经 toFixed 泄出「precise must be >= 0」的跨函数文案）。
+// n 过大属溢出档（10^n 或 x*times 溢出）返回原值，不 panic。
 func Round(x float64, n int) float64 {
+	if n < 0 {
+		panic("mathx: Round: n must be >= 0, got " + fmt.Sprintf("%d", n))
+	}
 	times := math.Pow10(n)
 	if math.IsInf(times, 0) {
 		return x
@@ -82,7 +89,11 @@ func Round(x float64, n int) float64 {
 
 // Floor 对 float64 向下取整，保留 n 位小数。
 // 溢出防护与 Round 同形（#182/#317）：10^n 溢出或 x*times 乘积溢出都返回原值。
+// 负精度（n < 0）panic（#872，与 [DivisionN] / [ToFixed] 同口径 fail-fast）。
 func Floor(x float64, n int) float64 {
+	if n < 0 {
+		panic("mathx: Floor: n must be >= 0, got " + fmt.Sprintf("%d", n))
+	}
 	times := math.Pow10(n)
 	if math.IsInf(times, 0) {
 		return x
