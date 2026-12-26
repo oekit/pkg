@@ -25,8 +25,8 @@ func TestFrameReaderStripsLeadingBOM(t *testing.T) {
 	if !f2.HasData || f2.Data != "world" {
 		t.Fatalf("次帧 = %+v, want HasData Data=world", f2)
 	}
-	if _, err := fr.ReadFrame(); err != io.EOF {
-		t.Fatalf("流末尾应 io.EOF, got %v", err)
+	if _, eofErr := fr.ReadFrame(); eofErr != io.EOF {
+		t.Fatalf("流末尾应 io.EOF, got %v", eofErr)
 	}
 
 	// ParseFrame 同样剥 BOM。
