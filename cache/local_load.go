@@ -243,8 +243,9 @@ func (c *LocalCache[T]) load(ctx context.Context, key string, spec loadSpec[T], 
 }
 
 // currentGenLocked 读取 key 的当前世代令牌（调用方需持锁）。
-// 空条目（从未写过/墓碑已被压缩）映射到当前 Clear 世代令牌：初始为 0，
-// Clear 之后为非 0 且每次 Clear 都变——「捕获 0 → Clear → 复查」由此可辨。
+// 空条目（从未写过/墓碑已被压缩）映射到当前空键世代令牌（clearEpoch）：
+// 初始为 0，Clear 与墓碑压缩都会推进它（#859）——「捕获 0 → Clear/压缩 →
+// 复查」与「捕获 0 → Del → 压缩 → 复查」由此必失配。
 func (c *LocalCache[T]) currentGenLocked(key string) uint64 {
 	if g := c.gens[key]; g != 0 {
 		return g
