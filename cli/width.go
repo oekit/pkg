@@ -381,9 +381,11 @@ var regionalIndicatorRanges = [...]uint32{
 //   - OSC（Operating System Command）：`ESC ]` 起、`BEL`（0x07）或
 //     `ST`（`ESC \`）止（终端标题、超链接等）。
 //
-// 其余 ESC 开头的两字节序列（ESC 7、ESC M 等）剥掉 ESC 与其后一个字节；
-// ESC 落在串尾时只剥 ESC 自身。CSI 无终止字节（截断）时整段丢弃——它不渲染
-// 任何可见内容，保它只会把宽度算错。纯 ASCII 无 ESC 的输入走快路径原样返回。
+// 其余 ESC 开头的转义：三字节转义（ESC + 中间字节 0x20–0x2F + 终止字节
+// 0x30–0x7E，如 charset 指定 ESC ( B / ESC ) 0、ESC # 8，#875）整体剥掉；
+// 两字节序列（ESC 7、ESC M 等）剥掉 ESC 与其后一个字节；ESC 落在串尾时
+// 只剥 ESC 自身。CSI 无终止字节（截断）时整段丢弃——它不渲染任何可见内容，
+// 保它只会把宽度算错。纯 ASCII 无 ESC 的输入走快路径原样返回。
 func stripANSI(s string) string {
 	if !strings.ContainsRune(s, esc) {
 		return s
@@ -421,7 +423,16 @@ func stripANSI(s string) string {
 				j++
 			}
 			i = j
-		default: // 其余两字节转义（ESC 7 / ESC M / ESC ( 的首字节等）：剥 ESC + 1 字节
+		default:
+			// 三字节转义（charset 指定 ESC ( B / ESC ) 0 等）：尾字节是终端
+			// 整体消费的指定字节，不渲染可见字符，必须一并剥掉（#875）；
+			// 此前固定 i += 2 把尾字节留在文本里当可见字符计宽。
+			if i+2 < len(s) && s[i+1] >= 0x20 && s[i+1] <= 0x2f &&
+				s[i+2] >= 0x30 && s[i+2] <= 0x7e {
+				i += 3
+				continue
+			}
+			// 其余两字节转义（ESC 7 / ESC M 等）：剥 ESC + 1 字节。
 			i += 2
 		}
 	}
