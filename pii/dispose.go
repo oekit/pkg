@@ -310,8 +310,10 @@ type keyForm struct {
 // 键位参与处置后，不同原键可能处置出同一形态：redact 下所有 PII 键都变占位
 // （必然同形）；mask 抹掉中段，同前缀同尾号也可能同形。直接写回会**静默合并
 // 丢条目**——一次数据完整性事故，比漏打更难被发现。消解规则：同形组内按原键
-// 字典序编 "#n"。编号只依赖键集合本身，Go map 的随机迭代序进不了结果——
-// 同一载荷重复处置，键形态恒同（可关联性），条目数恒不变。
+// 字典序编 "#n"，且生成的 "#n" 避开**全部键的最终形态**（含普通键与其他冲突
+// 组已分配的名字，#852）：先占位所有处置形态，再按处置形态字典序逐组分配未
+// 占用编号。编号只依赖键集合本身，Go map 的随机迭代序进不了结果——同一载荷
+// 重复处置，键形态恒同（可关联性），条目数恒不变。
 //
 // blocked 为全部键判定信号的 OR（bool OR 与顺序无关）。
 func disposeMapKeys(origs []string, fk func(string) (string, bool)) ([]keyForm, bool) {
@@ -322,25 +324,44 @@ func disposeMapKeys(origs []string, fk func(string) (string, bool)) ([]keyForm, 
 		forms[i] = keyForm{orig: k, final: f, blocked: b}
 		blocked = blocked || b
 	}
+	// 全部原键的处置形态先占位（含普通键）：#n 后缀不得撞上任何其他键的
+	// 最终形态（#852——原实现只查了组内同形，普通键 "x#1" 会被组分配的
+	// "x#1" 覆盖，静默丢一条且结果随 map 迭代序变化）。
+	used := make(map[string]struct{}, len(origs))
 	byForm := make(map[string][]int, len(origs))
 	for i := range forms {
+		used[forms[i].final] = struct{}{}
 		byForm[forms[i].final] = append(byForm[forms[i].final], i)
 	}
-	for _, idxs := range byForm {
-		if len(idxs) < 2 {
-			continue // 同形必同原键（map 键唯一），无冲突
+	// 冲突组按处置形态字典序处理（Go map 迭代序随机，排序才可复现）。
+	conflictBases := make([]string, 0)
+	for f, idxs := range byForm {
+		if len(idxs) >= 2 {
+			conflictBases = append(conflictBases, f)
 		}
+	}
+	slices.Sort(conflictBases)
+	for _, base := range conflictBases {
+		idxs := byForm[base]
 		group := make([]string, 0, len(idxs))
+		idxOf := make(map[string]int, len(idxs))
 		for _, i := range idxs {
 			group = append(group, forms[i].orig)
+			idxOf[forms[i].orig] = i
 		}
 		slices.Sort(group)
-		rank := make(map[string]int, len(group))
-		for j, o := range group {
-			rank[o] = j + 1
-		}
-		for _, i := range idxs {
-			forms[i].final += "#" + strconv.Itoa(rank[forms[i].orig])
+		for _, o := range group {
+			n := 1
+			cand := base + "#" + strconv.Itoa(n)
+			for {
+				if _, taken := used[cand]; !taken {
+					break
+				}
+				n++
+				cand = base + "#" + strconv.Itoa(n)
+			}
+			used[cand] = struct{}{}
+			forms[idxOf[o]].final = cand
 		}
 	}
 	return forms, blocked
