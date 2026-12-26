@@ -10,22 +10,45 @@ type Map[K comparable, V any] struct {
 	m sync.Map
 }
 
+// mapValueOf 把 sync.Map 里保存的 any 还原成 V 并安全处理 nil（#874）：
+// V 为接口类型（any/error/io.Closer…）时 nil 是合法值，但 sync.Map 存的就是
+// 无类型 nil 接口——直接 v.(V) 必 panic（「interface is nil」）。nil 归 V 的
+// 零值；非 nil 按类型断言（容器只经 Store/LoadOrStore 写入 V，必成功）。
+func mapValueOf[V any](v any) V {
+	if v == nil {
+		var zero V
+		return zero
+	}
+	return v.(V)
+}
+
+// mapKeyOf 是 mapValueOf 的键侧对偶：K 为接口类型时 nil 键合法，nil 归零值。
+func mapKeyOf[K comparable](k any) K {
+	if k == nil {
+		var zero K
+		return zero
+	}
+	return k.(K)
+}
+
 // NewMap 创建空映射。
 func NewMap[K comparable, V any]() *Map[K, V] {
 	return &Map[K, V]{}
 }
 
-// Load 读取键值；不存在返回零值与 false。
+// Load 读取键值；不存在返回零值与 false。V 为接口类型时可与 nil 值区分
+// （存入 nil 得 (nil, true)，不存在得 (zero, false)）。
 func (m *Map[K, V]) Load(k K) (V, bool) {
 	v, ok := m.m.Load(k)
 	if !ok {
 		var zero V
 		return zero, false
 	}
-	return v.(V), true
+	return mapValueOf[V](v), true
 }
 
-// Store 写入键值。
+// Store 写入键值。V 为接口类型时 nil 是合法可存值（各出口按零值还原，
+// 不 panic，#874）。
 func (m *Map[K, V]) Store(k K, v V) {
 	m.m.Store(k, v)
 }
@@ -33,7 +56,7 @@ func (m *Map[K, V]) Store(k K, v V) {
 // LoadOrStore 原子地"不存在则写入"：返回当前值与是否本已存在。
 func (m *Map[K, V]) LoadOrStore(k K, v V) (V, bool) {
 	actual, loaded := m.m.LoadOrStore(k, v)
-	return actual.(V), loaded
+	return mapValueOf[V](actual), loaded
 }
 
 // Delete 删除键（不存在为 no-op）。
@@ -45,7 +68,7 @@ func (m *Map[K, V]) Delete(k K) {
 // 不阻塞，但可见性不保证（标准 sync.Map Range 语义）。
 func (m *Map[K, V]) Range(fn func(k K, v V) bool) {
 	m.m.Range(func(k, v any) bool {
-		return fn(k.(K), v.(V))
+		return fn(mapKeyOf[K](k), mapValueOf[V](v))
 	})
 }
 
@@ -63,7 +86,7 @@ func (m *Map[K, V]) Range(fn func(k K, v V) bool) {
 func (m *Map[K, V]) Snapshot() map[K]V {
 	out := make(map[K]V)
 	m.m.Range(func(k, v any) bool {
-		out[k.(K)] = v.(V)
+		out[mapKeyOf[K](k)] = mapValueOf[V](v)
 		return true
 	})
 	return out
@@ -82,7 +105,7 @@ func (m *Map[K, V]) Len() int {
 // Clear 清空全部键值。
 func (m *Map[K, V]) Clear() {
 	m.m.Range(func(k, _ any) bool {
-		m.m.Delete(k.(K))
+		m.m.Delete(mapKeyOf[K](k))
 		return true
 	})
 }
