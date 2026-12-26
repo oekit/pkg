@@ -252,6 +252,8 @@ func (r *maskRule) find(text string, pos int, st *maskState) (int, int, bool) {
 //   - keep == 0：整段全量打码。
 //   - 命中长度 n >= keep*maskKeepMinRatio：保留首 keep 个字符 + 尾 keep 个字符。
 //   - 命中长度 n <  keep*maskKeepMinRatio：**整段全量打码**（不做头尾保留）。
+//   - 判据以无溢出形式求值（keep <= n/maskKeepMinRatio，#871）：Keep 取任意
+//     大正数都不会乘法回绕；此时 keep > n/4 恒成立 ⇒ 整段全量打码，不 panic。
 //
 // 短值全掩是安全底线：「留 8 藏 1 等于没藏」——头尾保留位会首尾相接覆盖
 // 整段原文，输出里会完整留着原值。
@@ -260,7 +262,11 @@ func (m *Masker) maskValue(idx int, matched string) string {
 	keep := r.keep
 	if keep > 0 {
 		runes := []rune(matched)
-		if n := len(runes); n >= keep*maskKeepMinRatio {
+		// 判据等价于 n >= keep*maskKeepMinRatio，但写成 keep <= n/maskKeepMinRatio
+		// （#871）：keep 为大正数（如 1<<62）时 keep*maskKeepMinRatio 在 int
+		// 域回绕，判据恒真 ⇒ runes[:keep] 越界 panic。整数除法改写无溢出，
+		// 且对非负整数与乘式逐值等价。
+		if n := len(runes); keep <= n/maskKeepMinRatio {
 			head := string(runes[:keep])
 			tail := string(runes[n-keep:])
 			return head + string(maskLabelOpen) + r.name + ":" + maskBody + string(maskLabelClose) + tail

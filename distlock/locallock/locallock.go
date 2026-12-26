@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/distlock"
 	"github.com/oekit/pkg/errors"
 )
@@ -104,9 +105,17 @@ func (l *Locker) Sweep() int {
 // TryLock 实现 [distlock.Locker.TryLock]：非阻塞单次尝试。ttl<=0 构造期
 // 口径拒绝（与 redisx/etcdx 后端同律）；锁被占用返回 ErrLockNotAcquired；
 // 过期租约当场回收并接管。
-func (l *Locker) TryLock(_ context.Context, key string, ttl time.Duration) (string, error) {
+//
+// ctx 已取消/超时（ctx.Err() != nil）时不获锁，返回 ctx.Err()（#853，与
+// Redis/etcd 后端把 ctx 交给存储调用后不获锁的语义一致）；nil ctx 按
+// context.Background 归一（contextx.OrBackground）。
+func (l *Locker) TryLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		return "", errors.Newf("locallock: ttl must be positive, got %v", ttl)
+	}
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -123,7 +132,15 @@ func (l *Locker) TryLock(_ context.Context, key string, ttl time.Duration) (stri
 // （redisx#178 口径：到点后不再投递新的抢锁尝试）；timeout<=0 = 单次非
 // 阻塞尝试（两后端对齐面）；ctx 取消随时打断等待并返回 ErrLockTimeout
 // （与后端通信错误不同——单进程无通信故障，取消即没拿到）。
+//
+// ctx 接收面归一：nil ctx 按 context.Background 处理（contextx.OrBackground，
+// #858——竞争路径此前直接 <-ctx.Done() 对 nil 接口 panic）；ctx 已取消时不
+// 进入首次抢锁（#853）。
 func (l *Locker) Lock(ctx context.Context, key string, ttl, timeout time.Duration) (string, error) {
+	ctx = contextx.OrBackground(ctx)
+	if ctx.Err() != nil {
+		return "", distlock.ErrLockTimeout
+	}
 	ownerID, err := l.TryLock(ctx, key, ttl)
 	if err == nil {
 		return ownerID, nil
@@ -136,17 +153,25 @@ func (l *Locker) Lock(ctx context.Context, key string, ttl, timeout time.Duratio
 	}
 	deadline := l.nowFn().Add(timeout)
 	for {
-		wait := l.retryInterval
-		if remaining := deadline.Sub(l.nowFn()); remaining <= 0 {
+		remaining := deadline.Sub(l.nowFn())
+		if remaining <= 0 {
 			// deadline 封口：不再投递新尝试（redisx#178 语义）。
 			return "", distlock.ErrLockTimeout
-		} else if wait > remaining {
+		}
+		wait := l.retryInterval
+		if wait > remaining {
 			wait = remaining
 		}
 		select {
 		case <-ctx.Done():
 			return "", distlock.ErrLockTimeout
 		case <-time.After(wait):
+		}
+		// 睡醒后复查 deadline（#876）：wait 被钳到 remaining 时恰在 deadline
+		// 上睡醒，不复查会直接投递一次到点后的 TryLock——「到点后不再投递
+		// 新尝试」的严格上界被突破。
+		if deadline.Sub(l.nowFn()) <= 0 || ctx.Err() != nil {
+			return "", distlock.ErrLockTimeout
 		}
 		ownerID, err := l.TryLock(ctx, key, ttl)
 		if err == nil {
@@ -160,8 +185,10 @@ func (l *Locker) Lock(ctx context.Context, key string, ttl, timeout time.Duratio
 
 // Unlock 实现 [distlock.Locker.Unlock]：ownerID 必须匹配当前有效租约。
 // 锁不存在 / 已过期（他人可接管）/ 已易主 ⇒ ErrLockNotHeld（调用方不得
-// 继续假装持有）；匹配 ⇒ 删除并返回 nil。
-func (l *Locker) Unlock(_ context.Context, key, ownerID string) error {
+// 继续假装持有）；匹配 ⇒ 删除并返回 nil。nil ctx 与其它入口同口径接受
+// （本操作不消费 ctx，归一后不使用）。
+func (l *Locker) Unlock(ctx context.Context, key, ownerID string) error {
+	_ = contextx.OrBackground(ctx)
 	if ownerID == "" {
 		return distlock.ErrLockNotHeld
 	}
