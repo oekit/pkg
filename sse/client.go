@@ -83,8 +83,9 @@ type Frame struct {
 // [WithMaxLineBytes] 调整）：超限 [ReadFrame]/[ParseFrame] 返回
 // [ErrLineTooLong]，网络直连的解析面不接受无界行长导致的无界内存。
 type FrameReader struct {
-	src     byteSource
-	maxLine int
+	src        byteSource
+	maxLine    int
+	bomChecked bool // 流开头 UTF-8 BOM 只剥离一次（#866）
 }
 
 // DefaultMaxLineBytes 单行字节上限缺省值：1 MiB。
@@ -144,7 +145,9 @@ func ParseFrame(r io.Reader) (Frame, error) {
 	if r == nil {
 		panic("sse: ParseFrame 缺 io.Reader（fail-fast，仓规总则①）")
 	}
-	return parseFrame(&singleByteReader{r: r}, DefaultMaxLineBytes)
+	// 流开头的 UTF-8 BOM 按 WHATWG SSE 规范剥离（#866）：不剥则首行字段名
+	// 粘上 "\ufeff" 落 default 被忽略，整条首事件静默丢失。
+	return parseFrame(stripUTF8BOM(&singleByteReader{r: r}), DefaultMaxLineBytes)
 }
 
 // ReadFrame 读一帧。
@@ -152,10 +155,17 @@ func ParseFrame(r io.Reader) (Frame, error) {
 // 帧边界：以空行分隔（SSE 规范的事件分帧符）。空块（既无 data、无 id、
 // 无 event、无注释）按规范忽略并继续读下一块。流末尾没有空行收尾的残块
 // 按规范丢弃并返回 io.EOF（WHATWG SSE：EOF 时待处理数据一律丢弃）。
+// 流开头的 UTF-8 BOM（EF BB BF）在首次读取时按规范剥离（#866）。
 func (fr *FrameReader) ReadFrame() (Frame, error) {
 	maxLine := fr.maxLine
 	if maxLine <= 0 {
 		maxLine = DefaultMaxLineBytes
+	}
+	if !fr.bomChecked {
+		// 流开头 UTF-8 BOM（EF BB BF）只剥离一次（#866）；非 BOM 前缀字节
+		// 由 stripUTF8BOM 原样回放，不丢数据。
+		fr.bomChecked = true
+		fr.src = stripUTF8BOM(fr.src)
 	}
 	return parseFrame(fr.src, maxLine)
 }
@@ -277,6 +287,67 @@ func readLine(src byteSource, maxLine int) (string, error) {
 type byteSource interface {
 	ReadByte() (byte, error)
 	UnreadByte() error
+}
+
+// stripUTF8BOM 剥离流开头的 UTF-8 BOM（0xEF 0xBB 0xBF，#866）：读至多 3
+// 字节判定，命中则吞掉；非 BOM 前缀原样回放（[prefixSource]），不丢字节。
+// 流长度不足 3 字节时已读字节同样回放。
+func stripUTF8BOM(src byteSource) byteSource {
+	var b [3]byte
+	n := 0
+	for n < 3 {
+		c, err := src.ReadByte()
+		if err != nil {
+			break
+		}
+		b[n] = c
+		n++
+	}
+	if n == 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+		return src
+	}
+	if n == 0 {
+		return src
+	}
+	return &prefixSource{prefix: append([]byte(nil), b[:n]...), src: src}
+}
+
+// prefixSource 把一段未消费字节回放到 byteSource 前面（BOM 探测未命中时
+// 的回放缓冲）。UnreadByte 语义与底层源一致：刚读到的字节可放回一个。
+type prefixSource struct {
+	prefix  []byte
+	src     byteSource
+	last    byte
+	valid   bool // last 可被 UnreadByte 放回
+	fromSrc bool // last 来自 src（否则来自 prefix）
+}
+
+func (p *prefixSource) ReadByte() (byte, error) {
+	if len(p.prefix) > 0 {
+		c := p.prefix[0]
+		p.prefix = p.prefix[1:]
+		p.last, p.valid, p.fromSrc = c, true, false
+		return c, nil
+	}
+	c, err := p.src.ReadByte()
+	if err != nil {
+		p.valid = false
+		return 0, err
+	}
+	p.last, p.valid, p.fromSrc = c, true, true
+	return c, nil
+}
+
+func (p *prefixSource) UnreadByte() error {
+	if !p.valid {
+		return errDoubleUnread
+	}
+	p.valid = false
+	if p.fromSrc {
+		return p.src.UnreadByte()
+	}
+	p.prefix = append([]byte{p.last}, p.prefix...)
+	return nil
 }
 
 // errDoubleUnread 是内部不变量错误：连续两次 UnreadByte 不被支持。

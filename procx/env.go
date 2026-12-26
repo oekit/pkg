@@ -29,11 +29,14 @@ var baseEnvAllow = map[string]bool{
 	"http_proxy": true, "https_proxy": true, "no_proxy": true,
 	// CA 信任锚（私有 CA 场景子进程的 TLS 握手靠它）
 	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
-	// windows 运行必需组：SystemRoot 缺失时大量程序（含 Go runtime 的
-	// DNS 解析）直接失能；TEMP/TMP/PATHEXT/ComSpec 是 shell 与临时文件
-	// 约定；USERPROFILE/APPDATA/LOCALAPPDATA 是用户级配置目录约定。
-	"SystemRoot": true, "SystemDrive": true, "windir": true,
-	"ComSpec": true, "PATHEXT": true,
+	// windows 运行必需组（键全部大写，#854）：windows 分支把查询名先
+	// ToUpper 再查表，混合大小写键（SystemRoot/windir/ComSpec）此前永远
+	// 命中不了，异形大小写的父变量被静默丢弃。SYSTEMROOT 缺失时大量程序
+	// （含 Go runtime 的 DNS 解析）直接失能；TEMP/TMP/PATHEXT/COMSPEC 是
+	// shell 与临时文件约定；USERPROFILE/APPDATA/LOCALAPPDATA 是用户级配置
+	// 目录约定。
+	"SYSTEMROOT": true, "SYSTEMDRIVE": true, "WINDIR": true,
+	"COMSPEC": true, "PATHEXT": true,
 	"TEMP": true, "TMP": true,
 	"USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true,
 	"NUMBER_OF_PROCESSORS": true, "PROCESSOR_ARCHITECTURE": true, "OS": true,
@@ -42,12 +45,13 @@ var baseEnvAllow = map[string]bool{
 // envAllowed 判变量名是否在白名单。windows 的环境变量名大小写不敏感
 // （CreateProcess 与 GetEnvironmentVariable 都按不区分大小写解析），按
 // 大写归一匹配——父环境给 "Path"、本表记 "PATH"，二者必须命中同一项，
-// 否则 windows 子进程静默丢 PATH。
+// 否则 windows 子进程静默丢 PATH。归一开关与 envName 同源（childEnvCaseFold，
+// #489/#854）——表键已全部大写，windows 分支先 ToUpper 再查表。
 func envAllowed(name string) bool {
 	if baseEnvAllow[name] {
 		return true
 	}
-	if runtime.GOOS == "windows" {
+	if childEnvCaseFold {
 		return baseEnvAllow[strings.ToUpper(name)]
 	}
 	return false
