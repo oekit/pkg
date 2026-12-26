@@ -22,6 +22,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -434,8 +435,10 @@ type RetryConfig struct {
 // （#302 门控）：sink 不随尝试清除，一次 429 的建议不得套到后续 5xx/网络
 // 超时的重试上。
 //
-// out 的语义与 DoJSON 完全一致：out==nil 时跳过响应体解码，2xx 即成功返回
+// out 的语义与 DoJSON 一致：out==nil 时跳过响应体解码，2xx 即成功返回
 // （fire-and-forget）；非 2xx 仍按可重试判定退避并最终返回 StatusError（#158）。
+// out 为非 nil 指针时每次尝试解码到独立临时值，成功后再一次性整体写回 out——
+// 成功结果只反映产生 nil 的那次响应，失败轮半解码字段不泄漏（#850）。
 //
 // opts 逐轮透传给 DoJSON（每次尝试都套用）——轮询消费方把 WithETag 与
 // 重试组合：条件命中的 304 重放对重试层透明，限流预算敏感的场景两件套
@@ -456,6 +459,12 @@ func DoJSONWithRetry(ctx context.Context, client *http.Client, reqFn func() (Req
 		jitter = 0
 	}
 
+	// out 隔离（#850）：json.Unmarshal 在报错前可能已写入部分字段，多轮尝试
+	// 复用同一个 out 会让失败轮的半解码字段泄漏进后续成功结果。out 为可写的
+	// 非 nil 指针时，每次尝试解码到独立临时值，成功后再一次性整体写回 out——
+	// 成功结果只反映产生 nil 的那次响应（out 原有内容被该次响应整体替换）。
+	freshOut := out != nil && reflect.TypeOf(out).Kind() == reflect.Pointer && !reflect.ValueOf(out).IsNil()
+
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		req, err := reqFn()
@@ -468,8 +477,17 @@ func DoJSONWithRetry(ctx context.Context, client *http.Client, reqFn func() (Req
 		// 顶到秒级。清除后本轮带头的 429 由 RetryAfterTransport 重新写入，不带
 		// 则读到 0，退避回落本地曲线。
 		ClearRetryAfter(ctx)
-		err = DoJSON(ctx, client, req, out, opts...)
+		target := out
+		var tmp reflect.Value
+		if freshOut {
+			tmp = reflect.New(reflect.TypeOf(out).Elem())
+			target = tmp.Interface()
+		}
+		err = DoJSON(ctx, client, req, target, opts...)
 		if err == nil {
+			if freshOut {
+				reflect.ValueOf(out).Elem().Set(tmp.Elem())
+			}
 			return nil
 		}
 		lastErr = err
