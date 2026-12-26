@@ -108,9 +108,10 @@ func (*treeState) reap(cmd *exec.Cmd) {
 	}
 }
 
-// sweepGroup 退出后清组内核（Run 的 treeState.reap 与 RunDetailed 的
-// unixGroup.kill(killForceful) 单源——此前两份 SIGKILL 字面量各自维护）：
+// sweepGroup 退出后清组内核（Run 的 treeState.reap 使用）：
 // 对整组发无宽限 SIGKILL；ESRCH = 组已空，按收场完成对待（返回 nil）。
+// 注意：RunDetailed 的 unixGroup.kill(killForceful) 不走这里——那条路径的
+// 契约是「目标已不在时返回 errGroupGone」（#851），保留 ESRCH 判定。
 func sweepGroup(pgid int) error {
 	err := syscall.Kill(-pgid, syscall.SIGKILL)
 	if errors.Is(err, syscall.ESRCH) {
