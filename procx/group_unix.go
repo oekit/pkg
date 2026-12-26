@@ -49,9 +49,15 @@ func (g *unixGroup) kill(mode killMode) error {
 		}
 		return err
 	default: // killForceful
-		// 兜底清树与 Run 形态的 reap 同源 sweepGroup：SIGKILL 整组，
-		// ESRCH（组已空）按收场完成对待。
-		return sweepGroup(g.cmd.Process.Pid)
+		// 直接 SIGKILL 整组并保留 ESRCH → errGroupGone 判定（#851）：
+		// processGroup.kill 的契约是「目标已不在时返回 errGroupGone」，与
+		// killGraceful / windows 两档同口径。不能复用 sweepGroup——那侧把
+		// ESRCH 当「收场完成」吞成 nil，是 reap 路径的口径。
+		err := syscall.Kill(-g.cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return errGroupGone
+		}
+		return err
 	}
 }
 

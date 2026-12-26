@@ -61,6 +61,28 @@ func UserKey(userID int64, suffix string) string {
 // TenantKey 生成租户维度的缓存 key。
 //
 //	cache.TenantKey("tenant1", "config") // "tenant:tenant1:config"
+//
+// ⚠️ 碰撞警示（[#861]，与 [Key] 的 #188 同款事故）：tenantID 或 suffix 含
+// ':' 即跨 key 碰撞——`TenantKey("t:1", "cfg") == TenantKey("t", "1:cfg")`
+// （同为 "tenant:t:1:cfg"）。租户 ID 常来自用户输入/外部身份（如 "org:42"
+// 命名空间形态），含冒号时静默跨租户串缓存（A 租户的条目被当成 B 租户的
+// 返回）。契约：**tenantID 与 suffix 不得含 ':'**；租户 ID 不可信或含冒号
+// 时改用无歧义编码的 [TenantKeyHash]（长度前缀，不依赖分隔符）。
 func TenantKey(tenantID, suffix string) string {
 	return "tenant:" + tenantID + ":" + suffix
+}
+
+// TenantKeyHash 是 [TenantKey] 的无歧义变体（#861）：租户 ID 与后缀都用
+// **长度前缀**编码（"tenant:<len(tenantID)>:<tenantID>:<len(suffix)>:<suffix>"），
+// 段内含 ':' 也不再碰撞：
+//
+//	cache.TenantKeyHash("t:1", "cfg") // "tenant:3:t:1:3:cfg"
+//	cache.TenantKeyHash("t", "1:cfg") // "tenant:1:t:5:1:cfg"
+//
+// 可读性略差于 TenantKey（前缀长度数字进 key），但输入不受分隔符约束——
+// 租户 ID 来自用户输入/外部身份时首选本函数。无冒号输入的 TenantKey 与
+// TenantKeyHash 属于两套 key 空间，同一缓存/业务不要混用。
+func TenantKeyHash(tenantID, suffix string) string {
+	return "tenant:" + strconv.Itoa(len(tenantID)) + ":" + tenantID +
+		":" + strconv.Itoa(len(suffix)) + ":" + suffix
 }

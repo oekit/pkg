@@ -1,7 +1,6 @@
 package convert
 
 import (
-	"fmt"
 	"maps"
 	"math"
 )
@@ -19,7 +18,8 @@ import (
 //   - 数值形态（MapGetInt64/MapGetInt）：anyToInt64OK 同一单源，bool/string
 //     十进制超集口径与 AnyToInt64 一致。
 //   - 收敛形态（MapGetStringMap）：map[string]any → map[string]string，
-//     非字符串值 fmt.Sprint 兜底（维度/标签展示面：数字与布尔也要能进字符串列）。
+//     非字符串值走 [AnyToStr] 兜底（维度/标签展示面：数字与布尔也要能进
+//     字符串列；nil 值归空串而非字面 "<nil>"，#873 与 AnyToStr #295 同口径）。
 
 // MapGetString 取 m[key] 的 string 形态：仅当值本就是 string 返回 (v, true)，
 // 否则 ("", false)。nil map 安全（取不到即 false）。
@@ -54,8 +54,10 @@ func MapGetInt(m map[string]any, key string) (int, bool) {
 }
 
 // MapGetStringMap 取 m[key] 收敛成 map[string]string：map[string]any 的
-// 非字符串值 fmt.Sprint 兜底（维度/标签展示面）；原生 map[string]string
-// 克隆透传（返回副本，调用方改写不污染原值）。取不到或形态不对返回 nil。
+// 非字符串值走 [AnyToStr] 兜底（维度/标签展示面；nil 值归空串 ""，与
+// AnyToStr(nil)=="" 同口径，#873——不再渲染成字面 "<nil>"）；原生
+// map[string]string 克隆透传（返回副本，调用方改写不污染原值）。取不到
+// 或形态不对返回 nil。
 func MapGetStringMap(m map[string]any, key string) map[string]string {
 	switch v := m[key].(type) {
 	case map[string]any:
@@ -64,7 +66,7 @@ func MapGetStringMap(m map[string]any, key string) map[string]string {
 			if s, ok := val.(string); ok {
 				out[k] = s
 			} else {
-				out[k] = fmt.Sprintf("%v", val)
+				out[k] = AnyToStr(val)
 			}
 		}
 		return out

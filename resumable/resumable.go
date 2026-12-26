@@ -328,11 +328,20 @@ func (m *Manager) PutChunk(ctx context.Context, id string, idx int, r io.Reader,
 		return fmt.Errorf("%w: 调用方上限 %d < 本片应有 %d", ErrChunkTooLarge, maxChunk, want)
 	}
 	// 流式写入：只读 want+1 字节，多一字节即超长（不整片进内存）。
-	lr := &io.LimitedReader{R: r, N: want + 1}
+	// want == MaxInt64 时 want+1 在 int64 回绕成负（#869）：LimitedReader 对
+	// N<=0 直接 EOF，底层 reader 一次都不读、超长防线 lr.N==0 也永不命中。
+	// 该形态不存在「多一字节」，上限取 MaxInt64（偏短仍由 Stat 对账拦下）。
+	readLimit := want + 1
+	overLimitCheck := true
+	if want == math.MaxInt64 {
+		readLimit = math.MaxInt64
+		overLimitCheck = false
+	}
+	lr := &io.LimitedReader{R: r, N: readLimit}
 	if putErr := m.chunks.Put(ctx, id, idx, lr); putErr != nil {
 		return errors.Wrapf(putErr, "resumable: 写分片 %d", idx)
 	}
-	if lr.N == 0 {
+	if overLimitCheck && lr.N == 0 {
 		return fmt.Errorf("%w: 分片 %d 超过 %d 字节", ErrChunkTooLarge, idx, want)
 	}
 	size, err := m.chunks.Stat(ctx, id, idx)

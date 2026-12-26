@@ -23,6 +23,11 @@ type Checker struct {
 	failTTL time.Duration
 	now     func() time.Time
 
+	// refreshTimeout 共享刷新执行上界（缺省 sharedLoadTimeout=30s，#860）：
+	// 包内字段便于测试用短上界验证挂死刷新到点释放 flight 键（不暴露为
+	// 导出选项——上界与 SingleFlightCache 同源即可）。
+	refreshTimeout time.Duration
+
 	mu         sync.Mutex
 	validUntil time.Time
 	cachedErr  error
@@ -59,10 +64,11 @@ func NewChecker(refresh func(ctx context.Context) error, ttl, failTTL time.Durat
 		failTTL = ttl
 	}
 	c := &Checker{
-		refresh: refresh,
-		ttl:     ttl,
-		failTTL: failTTL,
-		now:     time.Now,
+		refresh:        refresh,
+		ttl:            ttl,
+		failTTL:        failTTL,
+		now:            time.Now,
+		refreshTimeout: sharedLoadTimeout,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -73,9 +79,12 @@ func NewChecker(refresh func(ctx context.Context) error, ttl, failTTL time.Durat
 // Check 返回缓存有效期内的结果；过期则触发一次刷新（并发调用合并为一次）。
 //
 // 刷新语义（pkg#352）：刷新是一次**共享的**缓存回填，执行在
-// context.WithoutCancel(ctx) 上——单个观察者断开/超时不中止刷新本身，也
-// 不把它的取消缓存成失败结果传染所有等待者。ctx 携带的取值（鉴权等）原样
-// 保留，只剥离取消信号。已取消的调用方在入口直接返回，不触发共享刷新。
+// context.WithoutCancel(ctx) + sharedLoadTimeout（30s）上界（#860，与
+// SingleFlightCache 同纪律）——单个观察者断开/超时不中止刷新本身，也
+// 不把它的取消缓存成失败结果传染所有等待者；30s 上界保证随 ctx.Done()
+// 退出的挂死刷新不会永久占住 flight 键（无视 ctx 的刷新仍会占住，同 #702
+// 边界）。ctx 携带的取值（鉴权等）原样保留，只剥离取消信号、另加上界。
+// 已取消的调用方在入口直接返回，不触发共享刷新。
 // 刷新自身返回 context.Canceled（回调内部取消）视为瞬态：如实分发给本次
 // 全体调用方，但不写入缓存（不发 failTTL），下次 Check 立即重试。
 //
@@ -161,7 +170,20 @@ func (c *Checker) refreshAndCache(ctx context.Context) (err error) {
 
 	// pkg#352：刷新跑在 WithoutCancel 上——leader 断开不再把共享刷新整个
 	// 拖死；ctx 取值保留，仅剥离取消/超时信号。
-	err = c.refresh(context.WithoutCancel(ctx))
+	//
+	// 但 WithoutCancel 也剥掉了 deadline（#860）：没有上界时一个随 ctx 退出
+	// 的挂死 refresh 永远占住 flight 键，此后无 deadline 的 Check 永久挂起、
+	// 检查器永久瘫痪。与 SingleFlightCache 同纪律套 sharedLoadTimeout（30s）
+	// 上界——行为良好、随 ctx.Done() 退出的 refresh 到点返回 ⇒ 闭包返回 ⇒
+	// flight 键释放。⚠️ 无视 ctx 的 refresh 仍不受该上界保护（#702 同款
+	// 边界：deadline 只取消 refreshCtx，夺不回 flight 键）。
+	bound := c.refreshTimeout
+	if bound <= 0 {
+		bound = sharedLoadTimeout
+	}
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
+	defer cancel()
+	err = c.refresh(refreshCtx)
 
 	c.mu.Lock()
 	c.cachedErr = err
