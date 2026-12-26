@@ -65,6 +65,11 @@ func MergeKVNoOverride(base, extra []string) ([]string, error) {
 	if err := ValidateKVList("base", base); err != nil {
 		return nil, err
 	}
+	// extra 侧内查重先于跨侧冲突判定（#870）：否则 extra 内部重复（base 根本
+	// 没有该键）会落入跨侧分支，误报「extra 与 base 都提供了键」。
+	if err := ValidateKVList("extra", extra); err != nil {
+		return nil, err
+	}
 	seen := make(map[string]bool, len(base)+len(extra))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
@@ -72,11 +77,8 @@ func MergeKVNoOverride(base, extra []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(base)+len(extra))
 	out = append(out, base...)
-	for i, kv := range extra {
-		k, ok := CheckKVEntry(kv)
-		if !ok {
-			return nil, fmt.Errorf("%w（extra: 第 %d 条）", ErrInvalidEntry, i+1)
-		}
+	for _, kv := range extra {
+		k, _, _ := strings.Cut(kv, "=")
 		if seen[k] {
 			return nil, fmt.Errorf("%w（extra 与 base 都提供了键 %q）", ErrDuplicateKey, k)
 		}
@@ -100,7 +102,11 @@ func MergeKVNoOverride(base, extra []string) ([]string, error) {
 // （取不到的名字静默跳过——白名单语义是「放行存在的」，不是「必须存在」）。
 //
 // 非法条目返回 error（哨兵 [ErrInvalidEntry] 包装，label="whitelist"，
-// 错误文案只报**序号**不携值——对齐 [ValidateKVList] 口径）。
+// 错误文案只报**序号**与键不携值——对齐 [ValidateKVList] 口径）。
+//
+// 重复键（不静默覆盖，#856）：字面 K=V 与裸键条目统一按最终键查重，第二
+// 次出现同一键即返回包装 [ErrDuplicateKey] 的错误（只报序号与键）——白名单
+// 是要进子进程/部署清单的环境变量，同键多值会依 libc 实现产生不确定取值。
 //
 // 值含 "=" 是合法的（"K=a=b" 的值是 "a=b"）——[CheckKVEntry] 按首个
 // "=" 切分，值部分不解释。
@@ -120,11 +126,17 @@ func ResolveWhitelistFrom(environ, entries []string) ([]string, error) {
 		}
 	}
 	out := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
 	for i, entry := range entries {
 		if strings.Contains(entry, "=") {
-			if _, ok := CheckKVEntry(entry); !ok {
+			k, ok := CheckKVEntry(entry)
+			if !ok {
 				return nil, fmt.Errorf("%w（whitelist: 第 %d 条）", ErrInvalidEntry, i+1)
 			}
+			if seen[k] {
+				return nil, fmt.Errorf("%w（whitelist: 第 %d 条，键 %q）", ErrDuplicateKey, i+1, k)
+			}
+			seen[k] = true
 			out = append(out, entry)
 			continue
 		}
@@ -133,6 +145,10 @@ func ResolveWhitelistFrom(environ, entries []string) ([]string, error) {
 		if !checkKeyShape(entry) {
 			return nil, fmt.Errorf("%w（whitelist: 第 %d 条）", ErrInvalidEntry, i+1)
 		}
+		if seen[entry] {
+			return nil, fmt.Errorf("%w（whitelist: 第 %d 条，键 %q）", ErrDuplicateKey, i+1, entry)
+		}
+		seen[entry] = true
 		if v, ok := host[entry]; ok {
 			out = append(out, entry+"="+v)
 		}
