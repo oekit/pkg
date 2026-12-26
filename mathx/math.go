@@ -116,6 +116,11 @@ func Floor(x float64, n int) float64 {
 // 表示范围内，否则同样 panic。这是整数 band 表示法的**固有**边界而非实现
 // 限制——最小桶要 ≥ 1 个单位、最大桶要 ≤ MaxInt，两者不可兼得时无解。
 // 实际触发需要总权重比最小权重大 15~18 个数量级，正常的概率路由到不了。
+//
+// 浮点精度装不下同样 fail-fast（#879）：某个权重相对运行累加和小于 float64
+// 相对精度（2^-52）时，累加在浮点里丢失该权重 ⇒ 该桶宽度为 0（band[i] ==
+// band[i-1]）⇒ Probability 永远选不到它。每个桶都必须能被选中，零宽桶直接
+// panic（不给静默失真的分布）。
 func ProbabilityElems(elems []float64, precise float64) []int {
 	if len(elems) == 0 {
 		return nil
@@ -181,6 +186,17 @@ func ProbabilityElems(elems []float64, precise float64) []int {
 		// 浮点边界：理论上 band[0] >= 1，实际可能因舍入落到 0 ⇒ 退化。
 		panic("mathx: ProbabilityElems produced a degenerate band (precise too small for weights " +
 			fmt.Sprintf("%v", elems) + ")")
+	}
+	// 零宽桶守卫（#879）：某个中间/尾部权重相对运行累加和小于 float64 相对
+	// 精度时，acc += w 在浮点里被吃掉 ⇒ band[i] == band[i-1] ⇒ 该桶永远选
+	// 不到（Probability 的 [band[i-1], band[i]) 区间为空）。与 #208 同纪律
+	// fail-fast——给出静默失真的分布比 panic 危险得多。
+	for i := 1; i < len(band); i++ {
+		if band[i] <= band[i-1] {
+			panic("mathx: ProbabilityElems produced a zero-width bucket: " +
+				fmt.Sprintf("band[%d]=%d == band[%d]=%d (weights %v, precise %v; floating-point accumulation lost a weight)",
+					i, band[i], i-1, band[i-1], elems, precise))
+		}
 	}
 	return band
 }
