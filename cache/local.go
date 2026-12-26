@@ -171,8 +171,8 @@ type LocalCache[T any] struct {
 	// 在途计数闸住（捕获世代前登记，压缩在写锁内检查）。
 	genSeq atomic.Uint64
 	gens   map[string]uint64
-	// clearEpoch 是 Clear 世代令牌（0 = 尚未 Clear；每次 Clear 取 genSeq 的
-	// 新值）：从未写入的 key 在 gens 里没有条目（世代 0），若只用 gens 判等，
+	// clearEpoch 是空键世代令牌（0 = 尚无 Clear/压缩；每次 Clear 或墓碑
+	// 压缩丢弃墓碑时取 genSeq 的新值，#859）：从未写入的 key 在 gens 里没有条目（世代 0），若只用 gens 判等，
 	// Clear 重置 gens 后「Source 前捕获 0、Clear 后回填复查仍见 0」会误判未
 	// 失效——在途回源的旧值被灌回清空后的缓存。currentGenLocked 把空条目映射
 	// 到当前 clearEpoch，Clear 后必与旧捕获值（0 或旧令牌）不等。令牌与
