@@ -5,6 +5,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/oekit/pkg/gosafe"
 )
 
 // LocalStore 是 [Store] 的进程内后端：TTL map + 可选 LRU 上限 + 可选后台
@@ -121,7 +123,10 @@ func NewLocalStore(opts ...LocalOption) *LocalStore {
 	if interval > 0 {
 		s.sweeper = time.NewTicker(interval)
 		s.sweepDone = make(chan struct{})
-		go s.sweepLoop()
+		// 后台清扫走 pkg/gosafe（禁裸 go func，#857）：宿主注入的时钟回调
+		// panic 被 recover 记日志，不击沉宿主进程；sweepLoop 的 defer 照常
+		// close(sweepDone)，Close 的等待同步语义不变。
+		gosafe.Go(s.sweepLoop)
 	}
 	return s
 }
@@ -159,15 +164,24 @@ func (s *LocalStore) sweepLoop() {
 		case <-s.done:
 			return
 		case <-s.sweeper.C:
-			s.mu.Lock()
-			if s.closed {
-				s.mu.Unlock()
+			if !s.sweepOnce() {
 				return
 			}
-			s.sweepExpiredLocked()
-			s.mu.Unlock()
 		}
 	}
+}
+
+// sweepOnce 执行一轮后台清扫并释放互斥锁（用 defer Unlock 保证宿主注入
+// 时钟 panic 时锁不滞留——否则 gosafe 收编 panic 后 Close 会卡在 s.mu.Lock，
+// #857）。返回 false 表示实例已关闭（清扫 goroutine 应退出）。
+func (s *LocalStore) sweepOnce() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.sweepExpiredLocked()
+	return true
 }
 
 // Sweep 手动执行一轮过期回收（WithNoSweep 场景的显式口），返回回收数。
