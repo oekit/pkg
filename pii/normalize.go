@@ -82,12 +82,24 @@ func normalizeForDetect(s string) (norm string, origIdx []int) {
 		for j < len(folded) && (isDigitRune(folded[j].r) || isGroupSep(folded[j].r)) {
 			j++
 		}
+		// 身份证末位校验位可为 X/x（#877）：紧贴数字的单个 X/x 并入本段
+		// 参与可折叠长度判定（X 不是分隔符、绝不折叠，只让「分组写法 + X
+		// 结尾」的 18 位档成立）。
+		hasCheckX := false
+		if j < len(folded) && (folded[j].r == 'X' || folded[j].r == 'x') &&
+			j > i && isDigitRune(folded[j-1].r) {
+			hasCheckX = true
+		}
 		if j > i && isGroupSep(folded[j-1].r) {
 			for j > i && isGroupSep(folded[j-1].r) {
 				j-- // 段尾是分隔符：退到最后一个数字
 			}
 		}
-		if joinableDigitRun(folded[i:j]) {
+		end := j
+		if hasCheckX {
+			end = j + 1
+		}
+		if joinableDigitRun(folded[i:end]) {
 			for k := i; k < j; k++ {
 				if isGroupSep(folded[k].r) {
 					drop[k] = true
@@ -160,16 +172,24 @@ func needsNormalization(s string) bool {
 
 // joinableDigitRun 该「数字 + 分隔符」连续段是否属于可识别长度。
 //
-// 手机号 11 位；身份证 18 位；带 86 / 0086 前缀时分别 13 / 15 位。长度不匹配的
-// 段不折叠分隔符——宁可让分组写法漏检，也不把两个相邻数字 token 拼成一个假号。
+// 手机号 11 位；身份证 18 位（末位校验位为数字或 X/x，X 形态是 17 位数字 +
+// 1 位 X，#877）；带 86 / 0086 前缀时分别 13 / 15 位。长度不匹配的段不折叠
+// 分隔符——宁可让分组写法漏检，也不把两个相邻数字 token 拼成一个假号。
 func joinableDigitRun(run []normRune) bool {
 	var digits strings.Builder
+	hasCheckX := false
 	for _, nr := range run {
-		if isDigitRune(nr.r) {
+		switch {
+		case isDigitRune(nr.r):
 			digits.WriteRune(nr.r)
+		case nr.r == 'X' || nr.r == 'x':
+			hasCheckX = true
 		}
 	}
 	d := digits.String()
+	if hasCheckX {
+		return len(d) == 17 // 17 位数字 + X = 18 位身份证
+	}
 	switch len(d) {
 	case 11, 18:
 		return true
