@@ -768,7 +768,10 @@ func (g *Guard) DialFunc(next DialFunc) DialFunc {
 		if herr := g.checkHostLiteral(canon); herr != nil {
 			return nil, errors.Wrapf(herr, "urlguard: dial %q blocked", addr)
 		}
-		ips, err := g.resolve(ctx, host)
+		// resolve 也用归一后的 canon（#867）：原始 host 的 FQDN 尾点
+		// （example.com.）会让 looksLikeExoticIPv4 按空段误判成 exotic IPv4
+		// 字面量——写面（层 1）放行、拨号面拒绝，两面结论分裂。
+		ips, err := g.resolve(ctx, canon)
 		if err != nil {
 			return nil, err
 		}
