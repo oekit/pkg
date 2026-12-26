@@ -15,7 +15,9 @@
 //     断开不把取消传染给同批等待者；该上界只对随 ctx 取消返回的 source 生效，
 //     无视 ctx 的 source 会占住 flight 键直至其自然返回，期间同键调用方以
 //     waiter 身份阻塞（#702；#566 的 30s 取值理由见 singleflight.go 常量注释）
-//   - Checker：进程内检查缓存原语（TTL 缓存 + 刷新合并 + 失败短 TTL）
+//   - Checker：进程内检查缓存原语（TTL 缓存 + 刷新合并 + 失败短 TTL）；
+//     共享刷新跑在 context.WithoutCancel + 30s 上界（sharedLoadTimeout,
+//     #860）上——随 ctx 退出的挂死刷新不会永久占住 flight 键
 //   - 缓存键构造：Key / HashKey / UserKey / TenantKey
 //   - cachetest 子包：CacheAside 实现的契约测试套件
 //
