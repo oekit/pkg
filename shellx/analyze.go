@@ -215,7 +215,10 @@ func Analyze(s string) (*Analysis, error) {
 			}
 			fd := -1
 			if pending != nil {
-				if pending.digits {
+				// 只有确实扫到内容（started）的纯数字词才是 fd 候选：仅由
+				// 反斜杠续行构成的空 pending（started=false）按无词处理——
+				// 否则 Atoi("") 把合法续行+重定向误报 ErrBadRedirect（#864）。
+				if pending.started && pending.digits {
 					v, err := strconv.Atoi(pending.Text)
 					if err != nil {
 						return nil, ErrBadRedirect
