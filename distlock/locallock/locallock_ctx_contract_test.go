@@ -36,8 +36,8 @@ func TestLockRejectsCanceledCtxBeforeFirstAttempt(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if id, err := l.Lock(ctx, "k", time.Minute, time.Second); !errors.Is(err, distlock.ErrLockTimeout) || id != "" {
-		t.Fatalf("已取消 ctx 的 Lock 应返回 ErrLockTimeout, got (%q, %v)", id, err)
+	if id, lockErr := l.Lock(ctx, "k", time.Minute, time.Second); !errors.Is(lockErr, distlock.ErrLockTimeout) || id != "" {
+		t.Fatalf("已取消 ctx 的 Lock 应返回 ErrLockTimeout, got (%q, %v)", id, lockErr)
 	}
 	owner, err := l.TryLock(context.Background(), "k", time.Minute)
 	if err != nil {
@@ -54,27 +54,32 @@ func TestLockNilCtxNoPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 空闲：nil ctx 拿到锁（TryLock 路径）。
-	if owner, err := l.Lock(nil, "idle", time.Minute, time.Second); err != nil || owner == "" {
-		t.Fatalf("nil ctx 空闲应获锁, got (%q, %v)", owner, err)
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
+	if owner, lockErr := l.Lock(nil, "idle", time.Minute, time.Second); lockErr != nil || owner == "" {
+		t.Fatalf("nil ctx 空闲应获锁, got (%q, %v)", owner, lockErr)
 	}
 	// 竞争：另一持有者占住，nil ctx 等待到 timeout 返回 ErrLockTimeout（不 panic）。
 	holder, err := l.TryLock(context.Background(), "hot", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Lock(nil, "hot", time.Second, 40*time.Millisecond); !errors.Is(err, distlock.ErrLockTimeout) {
-		t.Fatalf("nil ctx 竞争应超时, got %v", err)
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
+	if _, lockErr := l.Lock(nil, "hot", time.Second, 40*time.Millisecond); !errors.Is(lockErr, distlock.ErrLockTimeout) {
+		t.Fatalf("nil ctx 竞争应超时, got %v", lockErr)
 	}
 	// timeout=0：单次尝试超时。
-	if _, err := l.Lock(nil, "hot", time.Second, 0); !errors.Is(err, distlock.ErrLockTimeout) {
-		t.Fatalf("nil ctx timeout=0 应超时, got %v", err)
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
+	if _, lockErr := l.Lock(nil, "hot", time.Second, 0); !errors.Is(lockErr, distlock.ErrLockTimeout) {
+		t.Fatalf("nil ctx timeout=0 应超时, got %v", lockErr)
 	}
 	// TryLock / Unlock 同样接受 nil ctx。
-	if _, err := l.TryLock(nil, "hot", time.Second); !errors.Is(err, distlock.ErrLockNotAcquired) {
-		t.Fatalf("nil ctx TryLock 争用应 ErrLockNotAcquired, got %v", err)
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
+	if _, tryErr := l.TryLock(nil, "hot", time.Second); !errors.Is(tryErr, distlock.ErrLockNotAcquired) {
+		t.Fatalf("nil ctx TryLock 争用应 ErrLockNotAcquired, got %v", tryErr)
 	}
-	if err := l.Unlock(nil, "idle", ""); !errors.Is(err, distlock.ErrLockNotHeld) {
-		t.Fatalf("nil ctx Unlock 空 ownerID 应 ErrLockNotHeld, got %v", err)
+	//nolint:staticcheck // SA1012：传 nil ctx 正是本契约的测试点
+	if unlockErr := l.Unlock(nil, "idle", ""); !errors.Is(unlockErr, distlock.ErrLockNotHeld) {
+		t.Fatalf("nil ctx Unlock 空 ownerID 应 ErrLockNotHeld, got %v", unlockErr)
 	}
 	// ctx 取消打断：nil 归一为 Background，非 nil 的取消语义不变（由
 	// TestLockBlockingTimeout 钉住），此处确认持锁者释放后仍可获取。
@@ -96,8 +101,8 @@ func TestLockNoAttemptAfterDeadline(t *testing.T) {
 	}
 	ctx := context.Background()
 	// 正主持有 80ms：在 100ms 的 timeout 窗口内空出。
-	if _, err := l.TryLock(ctx, "k", 80*time.Millisecond); err != nil {
-		t.Fatal(err)
+	if _, tryErr := l.TryLock(ctx, "k", 80*time.Millisecond); tryErr != nil {
+		t.Fatal(tryErr)
 	}
 	start := time.Now()
 	owner, err := l.Lock(ctx, "k", time.Minute, 100*time.Millisecond)
