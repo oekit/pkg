@@ -138,9 +138,20 @@ func (c *LocalCache[T]) compactGensLocked() {
 	if c.loading.Load() > 0 {
 		return // 有在途回源：本轮跳过（保守，下轮清扫再收）
 	}
+	deleted := false
 	for key := range c.gens {
 		if _, ok := c.data[key]; !ok {
 			delete(c.gens, key)
+			deleted = true
 		}
+	}
+	// 压缩丢弃墓碑时把「空键世代令牌」（clearEpoch）一并推进（#859）：压缩后
+	// 空条目复查会回落到该令牌，若令牌不变，「捕获 0/旧令牌 → Del 造墓碑 →
+	// 压缩删墓碑 → 复查见旧令牌」判等会重新相等——写后失效被在途回填击穿
+	// （导出的 GenerationSnapshot 路径不经过 loading 闸）。压缩与 Clear 同
+	// 性质都是「空键世代变更」，旧快照必失配（保守放弃，宁缺不错）；压缩后
+	// 新捕获的快照取新令牌、无写则照常放行。
+	if deleted {
+		c.clearEpoch = c.genSeq.Add(1)
 	}
 }
