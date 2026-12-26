@@ -16,7 +16,7 @@
 //     无视 ctx 的 source 会占住 flight 键直至其自然返回，期间同键调用方以
 //     waiter 身份阻塞（#702；#566 的 30s 取值理由见 singleflight.go 常量注释）
 //   - Checker：进程内检查缓存原语（TTL 缓存 + 刷新合并 + 失败短 TTL）
-//   - 缓存键构造：Key / HashKey / UserKey / TenantKey
+//   - 缓存键构造：Key / HashKey / UserKey / TenantKey / TenantKeyHash
 //   - cachetest 子包：CacheAside 实现的契约测试套件
 //
 // 分布式后端 RedisCache[T] 在独立模块 github.com/oekit/redisx（import
