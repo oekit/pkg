@@ -24,13 +24,13 @@ func TestGenerationSnapshotTombstoneCompaction(t *testing.T) {
 	}
 
 	// 写后失效：Del 造墓碑。
-	if err := c.Del(ctx, "k"); err != nil {
-		t.Fatalf("Del: %v", err)
+	if delErr := c.Del(ctx, "k"); delErr != nil {
+		t.Fatalf("Del: %v", delErr)
 	}
 	// 造足够多墓碑触发压缩（判据 len(gens) > 2*len(data)+64）。
 	for i := 0; i < 200; i++ {
-		if err := c.Del(ctx, fmt.Sprintf("tomb-%d", i)); err != nil {
-			t.Fatalf("Del tomb: %v", err)
+		if delErr := c.Del(ctx, fmt.Sprintf("tomb-%d", i)); delErr != nil {
+			t.Fatalf("Del tomb: %v", delErr)
 		}
 	}
 	c.Sweep(ctx)
