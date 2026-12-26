@@ -103,7 +103,7 @@ func DoJSON(ctx context.Context, client *http.Client, req Request, out any, opts
 	}
 
 	for attempt := 0; ; attempt++ {
-		code, raw, etag, noStore, err := doSend(ctx, client, req, method, ifNoneMatch)
+		code, raw, etag, noStore, truncated, err := doSend(ctx, client, req, method, ifNoneMatch)
 		if err != nil {
 			return err
 		}
@@ -130,11 +130,16 @@ func DoJSON(ctx context.Context, client *http.Client, req Request, out any, opts
 		// Cache-Control: no-store 不写（#288，RFC 9111 §5.2.2.5：任何 cache
 		// MUST NOT store）——服务端要求每次新鲜取/禁止持有的端点，缓存条目
 		// 的存活期不得超过服务端意图。
-		if conditional && etag != "" && !noStore && code >= 200 && code < 300 {
+		if conditional && etag != "" && !noStore && !truncated && code >= 200 && code < 300 {
 			req.etagStore.Put(req.etagKey, etag, string(raw))
 		}
 		if code < 200 || code >= 300 {
 			return &StatusError{Code: code, Body: string(raw)}
+		}
+		// 有界读体判定（#849）：响应体超过 maxBody 与 DecodeJSON（#832）同口径，
+		// 显式返回 ErrBodyTooLarge，不把半截 JSON 交给 decodeOK 报成语法错误。
+		if truncated {
+			return fmt.Errorf("%w: HTTP %d 响应体超过 %d 字节上限", ErrBodyTooLarge, code, maxBody)
 		}
 		return decodeOK(raw, out)
 	}
@@ -150,16 +155,17 @@ func applyOptions(req *Request, opts []RequestOption) {
 }
 
 // doSend 构造并发送一次请求，返回 (状态码, 响应体, ETag 响应头, 响应是否
-// 带 Cache-Control: no-store, 错误)。ifNoneMatch 非空时注入 If-None-Match。
-// 响应体已读完并排空（连接可复用）。
-func doSend(ctx context.Context, client *http.Client, req Request, method, ifNoneMatch string) (int, []byte, string, bool, error) {
+// 带 Cache-Control: no-store, 响应体是否超过 maxBody 被截断, 错误)。
+// ifNoneMatch 非空时注入 If-None-Match。响应体已读完并排空（连接可复用）。
+// 读体取 maxBody+1 字节判定超限（与 DoRaw/ReadBounded 同款有界读法，#849）。
+func doSend(ctx context.Context, client *http.Client, req Request, method, ifNoneMatch string) (int, []byte, string, bool, bool, error) {
 	var body io.Reader
 	if req.Body != nil {
 		body = bytes.NewReader(req.Body)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, req.URL, body)
 	if err != nil {
-		return 0, nil, "", false, pkgerrors.Wrapf(err, "构造请求失败")
+		return 0, nil, "", false, false, pkgerrors.Wrapf(err, "构造请求失败")
 	}
 	if req.Header != nil {
 		req.Header(httpReq.Header)
@@ -169,17 +175,21 @@ func doSend(ctx context.Context, client *http.Client, req Request, method, ifNon
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return 0, nil, "", false, pkgerrors.Wrapf(err, "请求失败")
+		return 0, nil, "", false, false, pkgerrors.Wrapf(err, "请求失败")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	noStore := cacheControlNoStore(resp.Header.Get("Cache-Control"))
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	// 排空剩余响应体，连接才能被复用（见 drainBody）。
 	drainBody(resp.Body)
 	if err != nil {
-		return resp.StatusCode, nil, "", noStore, pkgerrors.Wrapf(err, "读取响应失败")
+		return resp.StatusCode, nil, "", noStore, false, pkgerrors.Wrapf(err, "读取响应失败")
 	}
-	return resp.StatusCode, raw, resp.Header.Get("ETag"), noStore, nil
+	truncated := len(raw) > maxBody
+	if truncated {
+		raw = raw[:maxBody]
+	}
+	return resp.StatusCode, raw, resp.Header.Get("ETag"), noStore, truncated, nil
 }
 
 // cacheControlNoStore 判定 Cache-Control 头是否含 no-store 指令（#288）。
