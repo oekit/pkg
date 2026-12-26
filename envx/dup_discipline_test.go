@@ -24,8 +24,8 @@ func TestResolveWhitelistFromDuplicateKey(t *testing.T) {
 		t.Fatalf("错误文案不得携值: %v", err)
 	}
 	// bare 重复。
-	if _, err := ResolveWhitelistFrom(host, []string{"A", "A"}); !errors.Is(err, ErrDuplicateKey) {
-		t.Fatalf("bare 重复应 ErrDuplicateKey, got %v", err)
+	if _, bareErr := ResolveWhitelistFrom(host, []string{"A", "A"}); !errors.Is(bareErr, ErrDuplicateKey) {
+		t.Fatalf("bare 重复应 ErrDuplicateKey, got %v", bareErr)
 	}
 	// 不同键正常。
 	got, err := ResolveWhitelistFrom([]string{"A=1", "B=2"}, []string{"A", "B=3", "C=4"})
