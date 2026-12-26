@@ -261,8 +261,15 @@ func (a *analyzer) redirect(seg *Segment, op string, fd int, write bool) error {
 		return ErrMissingRedirectTarget
 	}
 	switch a.s[a.i] {
-	case '\n', ';', '|', '&', '<', '>':
+	case '\n', ';', '|', '&':
 		return ErrMissingRedirectTarget
+	case '<', '>':
+		// 进程替换作为重定向目标（`> >(cmd)` / `< <(cmd)`）是 bash 合法形态
+		// （#863）：`<(`/`>(` 是词的构成部分，交给 scanWord 置 Dynamic；其余
+		// `<`/`>` 开头的目标位置说明运算符后没有目标词。
+		if a.i+1 >= len(a.s) || a.s[a.i+1] != '(' {
+			return ErrMissingRedirectTarget
+		}
 	}
 	w, err := a.scanWord()
 	if err != nil {
