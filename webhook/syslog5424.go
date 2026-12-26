@@ -92,6 +92,10 @@ const rfc5424NilValue = "-"
 //   - facility/severity 越界 panic——PRI 是协议值，越界帧会被 SIEM 解析
 //     面拒收，产出期就死好过发出垃圾（fail-fast，仓规总则①）；
 //   - 空串 Hostname/AppName/ProcID/MsgID 与空 Message → NILVALUE "-"；
+//   - Hostname/AppName/ProcID/MsgID 按 RFC5424 §6 的 PRINTUSASCII 语法净化
+//     （#868）：SP（0x20）、控制字符与 >0x7E 的非 ASCII 字节逐字节替换为
+//     '_'（有损替换，与 MSG 的换行净化同款取舍）——字段含空格会产出定界
+//     错位的非法帧，SIEM 按 SP 切字段后审计维度静默张冠李戴；
 //   - Timestamp 归一 UTC 毫秒精度；零值 → NILVALUE "-"；
 //   - Message 内 \r \n 替换为空格：本 sink 用「非透明分帧」（行 = 一帧，
 //     帧尾 \n 由 sink 补），MSG 内换行会撕开分帧——有损替换是有意取舍
@@ -116,7 +120,8 @@ func FormatRFC5424(m RFC5424Message) string {
 		msg = strings.ReplaceAll(msg, "\n", " ")
 	}
 	return fmt.Sprintf("<%d>1 %s %s %s %s %s %s %s",
-		pri, ts, nilOr(m.Hostname), nilOr(m.AppName), nilOr(m.ProcID), nilOr(m.MsgID),
+		pri, ts, sanitizeHeaderField(m.Hostname), sanitizeHeaderField(m.AppName),
+		sanitizeHeaderField(m.ProcID), sanitizeHeaderField(m.MsgID),
 		rfc5424NilValue, msg) // STRUCTURED-DATA 恒 NILVALUE（首版承诺）
 }
 
@@ -126,6 +131,27 @@ func nilOr(s string) string {
 		return rfc5424NilValue
 	}
 	return s
+}
+
+// sanitizeHeaderField 净化 RFC5424 头部字段（HOSTNAME/APP-NAME/PROCID/MSGID，
+// §6 语法为 PRINTUSASCII 33–126，不含 SP，#868）：空串归 NILVALUE；SP、
+// 控制字符与 >0x7E 的非 ASCII 字节逐字节替换为 '_'（有损替换写进 godoc）。
+// 不这样做的后果：字段含空格让整帧按 SP 切出多于 9 段，SIEM 解析的
+// hostname/appname/procid/msgid 整体错位，审计维度静默张冠李戴。
+func sanitizeHeaderField(s string) string {
+	if s == "" {
+		return rfc5424NilValue
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x21 || c > 0x7e {
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // DefaultSyslogDialTimeout syslog 连接超时缺省值——5s（issue 原型
