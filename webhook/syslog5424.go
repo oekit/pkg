@@ -125,14 +125,6 @@ func FormatRFC5424(m RFC5424Message) string {
 		rfc5424NilValue, msg) // STRUCTURED-DATA 恒 NILVALUE（首版承诺）
 }
 
-// nilOr 空串归 NILVALUE。
-func nilOr(s string) string {
-	if s == "" {
-		return rfc5424NilValue
-	}
-	return s
-}
-
 // sanitizeHeaderField 净化 RFC5424 头部字段（HOSTNAME/APP-NAME/PROCID/MSGID，
 // §6 语法为 PRINTUSASCII 33–126，不含 SP，#868）：空串归 NILVALUE；SP、
 // 控制字符与 >0x7E 的非 ASCII 字节逐字节替换为 '_'（有损替换写进 godoc）。
