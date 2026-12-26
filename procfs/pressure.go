@@ -6,9 +6,11 @@ import (
 	"strconv"
 )
 
-// PressureValues 是一条 PSI 行里的三个均值（单位：百分比数值，微秒累计）。
+// PressureValues 是一条 PSI 行的三个均值（10/60/300 秒，单位为百分比数值）
+// 加累计阻塞时间（微秒）。
 type PressureValues struct {
 	Avg10    float64 // 最近 10 秒均值（%）
+	Avg60    float64 // 最近 60 秒均值（%）
 	Avg300   float64 // 最近 300 秒均值（%）
 	AvgTotal float64 // 累计阻塞时间（微秒）
 }
@@ -26,7 +28,7 @@ type Pressure struct {
 //
 // 语义：
 //   - `some` 行必须存在；`full` 行可选（缺失时 Full=nil）；
-//   - 每条行必须含 avg10 / avg300 / total 三个键且为有限非负 float；
+//   - 每条行必须含 avg10 / avg60 / avg300 / total 四个键且为有限非负 float；
 //   - 未知 label、重复 label、缺键、脏值一律报错（不静默当 0）。
 func ParsePressure(raw string) (Pressure, error) {
 	lines, err := ParseKeyValueLines(raw)
@@ -93,6 +95,9 @@ func parsePressureValues(ln KVLine) (PressureValues, error) {
 	var pv PressureValues
 	var err error
 	if pv.Avg10, err = require("avg10"); err != nil {
+		return PressureValues{}, err
+	}
+	if pv.Avg60, err = require("avg60"); err != nil {
 		return PressureValues{}, err
 	}
 	if pv.Avg300, err = require("avg300"); err != nil {
