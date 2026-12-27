@@ -483,7 +483,7 @@ func (m *Manager) Sweep(ctx context.Context, olderThan time.Duration) (int, erro
 		if !s.UpdatedAt.Before(cutoff) {
 			continue
 		}
-		var one []error
+		one := make([]error, 0, 2)
 		if s.Status == StatusUploading {
 			// 收片态：正常 Abandon 收口。快照（List）之后会话可能已被并发推到
 			// 新状态——Abandon 失败时一律跳过破坏性清理（「快照已过期不得按
