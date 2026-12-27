@@ -32,6 +32,11 @@ type writeConfig struct {
 // 文本格式：`<hex>  <name>`）。清单覆盖源树全部常规文件；manifest 条目本
 // 身是流协议开销，不计入 Stats。远端人工核对可直接 `sha256sum -c`，程序
 // 化核对用 VerifyManifest。
+//
+// 名字含反斜杠或换行时按 GNU sha256sum 转义协议写出（行首 `\` 前缀 +
+// `\\`/`\n` 转义，见 manifest.go）：含 `\n` 的合法 unix 文件名不再把
+// 清单行劈成两行，Write → Extract → VerifyManifest 自证闭环对这类目录树
+// 同样成立（#914）。
 func WithManifest() WriteOption {
 	return func(cfg *writeConfig) { cfg.manifest = true }
 }
@@ -130,7 +135,7 @@ func Write(w io.Writer, root string, opts ...WriteOption) (Stats, error) {
 		}
 		st.Bytes += fi.Size()
 		if cfg.manifest {
-			line := hashHex + "  " + rel
+			line := formatManifestLine(hashHex, rel)
 			manifest.WriteString(line + "\n")
 			st.ManifestLines = append(st.ManifestLines, line)
 		}

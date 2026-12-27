@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/internal/singleflight"
 )
@@ -250,7 +251,19 @@ func (sf *SingleFlightCache[T]) loadOnce(ctx context.Context, key string, path s
 // 返回的 source** 生效：无视 ctx 的 source 会占住 flight 键直至其自然返回，
 // 期间同 key 的新调用方成为 waiter 阻塞等待（#702）。首轮结果仍由全体调用方
 // 共享（含 leader 自己：它拿到的是共享回源的结果，不是自己 ctx 的取消）。
+//
+// 入口取消语义（#915，对齐 Checker.Check「已取消的调用方在入口直接返回」）：
+// 调用方 ctx 在进入时已取消/已超时 ⇒ 直接返回 ctx.Err()——不查缓存、不进
+// flight、不拉起新的回源。否则已取消的调用方会成为 flight leader，共享闭包
+// 又跑在 WithoutCancel 上 ⇒ Source 被真实调用并返回成功值（客户端断开/超时
+// 后的请求仍打满一次回源）。运行中才取消的 leader 不受影响（共享回源已
+// 启动，仍按 #566 拿共享结果）。
 func (sf *SingleFlightCache[T]) GetOrLoad(ctx context.Context, key string) (*T, error) {
+	// 0. 入口取消检查（#915）：nil ctx 先归一到 Background（nil 接口取 Err 即 panic）。
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// 1. 先查缓存（命中即返——含值为 nil 的真值命中，#203）
 	value, hit, err := sf.peek(ctx, key)
 	if err != nil {
@@ -303,6 +316,11 @@ func (sf *SingleFlightCache[T]) peek(ctx context.Context, key string) (*T, bool,
 // 内层不支持按调用注入（未实现 cache.SourceInjector）时退回内层的构造期
 // Source——能力缺失是内层的事实，不是装饰器引入的偏差。
 func (sf *SingleFlightCache[T]) GetOrLoadWithSource(ctx context.Context, key string, source SourceFunc[T]) (*T, error) {
+	// 0. 入口取消检查（#915，与 GetOrLoad 同口径）
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// 1. 前置检查走非删除式读路径（同 GetOrLoad——pkg#72；命中即返含
 	//    nil 值真值命中，#203）
 	value, hit, err := sf.peek(ctx, key)
@@ -329,6 +347,11 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSource(ctx context.Context, key str
 // 内层不支持按调用注入（未实现 cache.SourceInjector）时退回内层的构造期
 // 回源；此时 ttl > 0 仍生效（覆盖构造期回源给出的 TTL）。
 func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTL(ctx context.Context, key string, source SourceFuncWithTTL[T], ttl time.Duration) (*T, error) {
+	// 0. 入口取消检查（#915，与 GetOrLoad 同口径）
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// 1. 前置检查走非删除式读路径（同 GetOrLoad——pkg#72；命中即返含
 	//    nil 值真值命中，#203）
 	value, hit, err := sf.peek(ctx, key)
@@ -440,6 +463,12 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTLKeyed(
 		return sf.GetOrLoadWithSourceTTL(ctx, key, source, ttl)
 	}
 
+	// 0. 入口取消检查（#915，与 GetOrLoad 同口径）
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	// 1. 前置检查走非删除式读路径（同 GetOrLoad——pkg#72；命中即返含
 	//    nil 值真值命中，#203）
 	value, hit, err := sf.peek(ctx, key)
@@ -537,6 +566,12 @@ const refreshFlightKeyPrefix = "\x00refresh:"
 // source 会占住 flight 键直至其自然返回，期间同 key 的新调用方成为 waiter
 // 阻塞等待（#702）。首轮结果仍由全体调用方共享（含 leader 自己）。
 func (sf *SingleFlightCache[T]) Refresh(ctx context.Context, key string) (*T, error) {
+	// 入口取消检查（#915，与 GetOrLoad 同口径）：已取消的调用方不拉起新的
+	// 共享刷新（Checker.Check 同款纪律）。
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	val, err := sf.flight.Do(ctx, refreshFlightKeyPrefix+key, func(ctx context.Context) (*T, error) {
 		// #566 同款纪律：共享刷新与 leader 生命周期解耦（取值保留、取消/
 		// 超时剥离），再套有界超时——等待者不被先到者的断开连坐，故障源

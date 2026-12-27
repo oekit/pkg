@@ -4,6 +4,13 @@ package tarx
 // 逐文件 sha256 清单让接收端能证明收到的树就是发出的树。格式取 sha256sum
 // 文本格式（`<hex>  <name>`）：远端有 ssh 就能人工 `sha256sum -c`，程序化
 // 核对用 VerifyManifest（ErrMismatch 指名文件）。
+//
+// 名字转义（#914，GNU sha256sum 兼容口径）：合法 unix 文件名可含反斜杠与
+// 换行——未转义时名字里的 `\n` 会把清单行劈成两行（自证闭环必然 ErrMismatch），
+// 反斜杠在 GNU `sha256sum -c` 侧同样核对不上。名字含 `\` 或 `\n` 时按
+// GNU 协议写出：清单行以 `\` 前缀标记转义形态，名字里 `\` → `\\`、
+// `\n` → `\n`（两字符）；读取端（parseManifestLine）识别行首 `\` 并反转义。
+// 不含这两类字符的名字行形态不变（与旧清单、与 GNU 输出逐字节一致）。
 
 import (
 	"crypto/sha256"
@@ -91,15 +98,89 @@ func VerifyManifest(root string) error {
 	return nil
 }
 
+// formatManifestLine 生成一行清单（`<hex>  <name>`，GNU sha256sum 文本格式，
+// #914）：名字含反斜杠或换行时走 GNU 转义协议——行首加 `\`，名字里的
+// `\` → `\\`、换行 → `\n`（两字符，不劈行）。其余名字形态不变。
+func formatManifestLine(hashHex, name string) string {
+	if !manifestNeedsEscape(name) {
+		return hashHex + "  " + name
+	}
+	var b strings.Builder
+	b.Grow(len(hashHex) + 2 + len(name) + 1)
+	b.WriteByte('\\')
+	b.WriteString(hashHex)
+	b.WriteString("  ")
+	for i := 0; i < len(name); i++ {
+		switch name[i] {
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteByte(name[i])
+		}
+	}
+	return b.String()
+}
+
+// manifestNeedsEscape 名字是否触发 GNU sha256sum 转义形态（含反斜杠或换行）。
+// 与 GNU 一致只认这两个字符：放宽到其它控制字符会让 GNU `sha256sum -c`
+// 解不出（它的反转义只认 `\\` 与 `\n`），破坏兼容承诺。
+func manifestNeedsEscape(name string) bool {
+	return strings.ContainsAny(name, "\\\n")
+}
+
+// unescapeManifestName 反转义 GNU 形态的转义条目名（`\\` → `\`、`\n` → 换行）。
+// 非法转义序列（反斜杠后跟其它字符，或末尾孤立反斜杠）返回 false——与 GNU
+// 读取端同口径（判为格式非法，不静默保留字面量）。
+func unescapeManifestName(s string) (string, bool) {
+	if !strings.ContainsRune(s, '\\') {
+		return s, true
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' {
+			b.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(s) {
+			return "", false
+		}
+		i++
+		switch s[i] {
+		case '\\':
+			b.WriteByte('\\')
+		case 'n':
+			b.WriteByte('\n')
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
 // parseManifestLine 解析 sha256sum 文本格式一行：64 位 hex + 两个字符分隔
-// （空格=文本模式 / 星号=二进制模式）+ 条目名。返回 (期望hex, 名, 合法)。
+// （空格=文本模式 / 星号=二进制模式）+ 条目名；行首 `\` 标记 GNU 转义形态
+// （#914），条目名按 GNU 口径反转义。返回 (期望hex, 名, 合法)。
 func parseManifestLine(line string) (want, name string, ok bool) {
+	escaped := strings.HasPrefix(line, "\\")
+	if escaped {
+		line = line[1:]
+	}
 	if len(line) < 66 || line[64] != ' ' || (line[65] != ' ' && line[65] != '*') {
 		return "", "", false
 	}
 	want, name = line[:64], line[66:]
 	if _, err := hex.DecodeString(want); err != nil {
 		return "", "", false
+	}
+	if escaped {
+		name, ok = unescapeManifestName(name)
+		if !ok {
+			return "", "", false
+		}
 	}
 	return want, name, true
 }

@@ -23,6 +23,9 @@ type pageWalkConfig[T any] struct {
 	// visit 在无进展检测之后、短页判定/页快照推进之前被调用；返回 true
 	// 表示访问方主动终止（WalkEach 的 yield 返回 false）。
 	visit func(page int, items, snap []T) bool
+	// onNoProgress 在「无进展收手」（伪翻页检测命中：第 2 页起与上一页逐值
+	// 相同）时被调用，参数是触发判定的页码（#916 观测出口；nil = 不观测）。
+	onNoProgress func(page int)
 	// exhausted 在循环跑满 maxPages 仍未自然终止时构造入口专属哨兵错误
 	// （Walk=ErrTooManyPages；WalkEach=ErrBudgetExceeded）。
 	exhausted func() error
@@ -35,7 +38,8 @@ type pageWalkConfig[T any] struct {
 //  1. 每页先做 ctx 取消检查（带入口前缀与页码上下文）；
 //  2. fetch 该页，失败带入口前缀与页码上下文（errors.Is 链路保持）；
 //  3. 第 2 页起与上一页快照逐值比较（reflect.DeepEqual），相同即伪翻页
-//     （无进展）按列表末尾收手——返回 nil，且重复页不交给 visit；
+//     （无进展）按列表末尾收手——返回 nil，且重复页不交给 visit；收手前
+//     若配置了 onNoProgress（#916 观测出口）即回调触发页码；
 //  4. 快照：pageSnapshot 深拷贝，与 fetch 缓冲彻底脱钩（池化缓冲原地覆写
 //     不会造成别名误判，已收集数据也不会被下一页覆写）；
 //  5. visit 访问该页（Walk 聚合快照；WalkEach 逐条 yield，false 即终止）；
@@ -60,6 +64,11 @@ func walkPages[T any](cfg pageWalkConfig[T]) error {
 		// 访问/拼接（不产出重复条目）。prev 是深拷贝快照，池化 fetch 原地
 		// 覆写也不会让比较恒真。
 		if page > 1 && reflect.DeepEqual(items, prev) {
+			// #916：收手是「成功路径 + 可能不完整的已收集数据」——给可选的
+			// 观测出口一个回调（消费方据此告警），随后按 nil 结束（既有语义）。
+			if cfg.onNoProgress != nil {
+				cfg.onNoProgress(page)
+			}
 			return nil
 		}
 		snap := pageSnapshot(items)

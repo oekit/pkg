@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"time"
+
+	"github.com/oekit/pkg/contextx"
 )
 
 // KeyedEntry 描述一个「按 (cacheKey, mergeKey) 复合键存放」的缓存条目
@@ -117,6 +119,12 @@ func (sf *SingleFlightCache[T]) GetOrLoadWithSourceTTLKeyedEntry(
 	// mergeKey 为空 ⇒ 与现有路径逐字节一致（不合并、不隔离；#353 的裁决不变）。
 	if entry.MergeKey == "" {
 		return sf.GetOrLoadWithSourceTTL(ctx, entry.CacheKey, source, ttl)
+	}
+
+	// 0. 入口取消检查（#915，与 GetOrLoad 同口径）
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	// 复合键：缓存层的寻址键（条目按 (cacheKey, mergeKey) 存放 ⇒ 不同值域
