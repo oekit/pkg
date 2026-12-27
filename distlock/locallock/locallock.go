@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"os"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oekit/pkg/contextx"
@@ -71,14 +74,33 @@ func New(opts ...Option) (*Locker, error) {
 	return l, nil
 }
 
+// fallbackOwnerPrefix 是 crypto/rand 不可用时的进程级前缀：pid + 进程启动
+// 时刻（区分同机不同进程 / 同进程重启），进程内互异由 fallbackOwnerSeq 保证。
+var fallbackOwnerPrefix = strconv.FormatInt(int64(os.Getpid()), 16) + "-" +
+	strconv.FormatInt(time.Now().UnixNano(), 16) + "-"
+
+// fallbackOwnerSeq 是回退凭据的原子单调计数（进程内必然互异）。
+var fallbackOwnerSeq atomic.Uint64
+
+// fallbackOwnerID 是 crypto/rand 失败时的持有人凭据回退（#913）：进程级前缀 +
+// 进程内原子单调计数拼接，同一进程内每次调用互异。旧实现取
+// hex(time.Now().String())[:32]，恰是时间字符串前 16 字节（年-月-日 时:分，
+// 分钟分辨率）——同一分钟内所有回退凭据逐字节相同，Unlock 只做字符串相等
+// 比较 ⇒ 跨 key 互解，注释声称的「单进程内互异」不成立。凭据唯一性是 Unlock
+// 「只有持有人能释放」的根基，回退路径不得依赖时钟分辨率。
+func fallbackOwnerID() string {
+	return fallbackOwnerPrefix + strconv.FormatUint(fallbackOwnerSeq.Add(1), 16)
+}
+
 // randomOwnerID 生成 128-bit 随机持有人凭据（hex）。凭据唯一性是 Unlock
-// 「只有持有人能释放」校验的根基。
+// 「只有持有人能释放」校验的根基；crypto/rand 失败时回退 fallbackOwnerID
+// （进程内严格互异，不再降级为分钟级时间戳）。
 func randomOwnerID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand 失败在正常系统上不发生；回退时间戳兜底（可辨的
-		// 弱凭据仍满足「单进程内互异」）。
-		return hex.EncodeToString([]byte(time.Now().String()))[:32]
+		// crypto/rand 失败在正常系统上不发生（受限容器 / seccomp）；回退
+		// 凭据仍满足「单进程内互异」（见 fallbackOwnerID，#913）。
+		return fallbackOwnerID()
 	}
 	return hex.EncodeToString(b[:])
 }

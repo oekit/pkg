@@ -61,6 +61,12 @@ func TestSanitizeRel(t *testing.T) {
 		{"double dot inside name", "a..b", "a..b", true},
 		{"triple dot inside name", "..a", "..a", true},
 		{"name with dots", "..foo/bar..baz", "..foo/bar..baz", true},
+
+		// NUL 字节闸门（#920）：段级 ".." 判定会被 C 字符串截断语义绕过
+		{"nul in dotdot segment", "..\x00/x", "", false},
+		{"nul in regular segment", "src\x00/main.go", "", false},
+		{"nul only", "\x00", "", false},
+		{"nul inside name", "a\x00b", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,6 +104,8 @@ func TestSanitizeRelStrict(t *testing.T) {
 		{"empty rejected", "", "", false},
 		{"dot rejected", ".", "", false},
 		{"double dot inside name kept", "a..b", "a..b", true},
+		{"nul after dotdot rejected", "..\x00", "", false},
+		{"nul segment rejected", "src\x00/main.go", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,6 +125,7 @@ func TestSanitizeRel_TwoTiersShareJudgement(t *testing.T) {
 		"a/b.go", "./a/b.go", "a//b.go", "a/b/", "a..b", "..a",
 		"/etc/passwd", "//host/share", "C:/foo", `C:\foo`, "", "   ", ".",
 		"a/..", "../x", "a/../../x", `..\..\x`, "a/../b.go",
+		"..\x00/x", "src\x00/main.go", "\x00",
 	}
 	for _, in := range inputs {
 		lo, loOK := SanitizeRel(in)
