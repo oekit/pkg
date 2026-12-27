@@ -1,3 +1,20 @@
+## [v0.93.0] — 2026-12-27
+
+- pii.normalizeForDetect 对非法 UTF-8 字节不再越界 panic（按实际消费宽度解码，Detect/Apply 全路径）（#912）
+- locallock.randomOwnerID crypto/rand 失败回退凭据改为进程前缀 + 单调计数，单进程内互异（#913）
+- tarx 清单转义适配含换行/反斜杠文件名，Write→Extract→VerifyManifest 自证闭环通过（#914）
+- cache.GetOrLoad / LocalCache.load 入口检查 ctx.Err()，已取消调用方不再触发回源（#915）
+- pagination.Walk 契约澄清「没有半截结果」仅约束 fetch 错误路径，并新增 WalkOptions{OnNoProgress} 观测出口（#916）
+- procx.RunDetailed 负 Timeout fail-fast 报错（0 仍取缺省），与 Grace 负值口径一致（#917）
+- jsonrepair.Normalize 改用 json.Decoder.UseNumber()，>2^53 整数不再经 float64 往返改值（#918）
+- urlguard blockedCIDRSpecs 补 ::ffff:0:0:0/96（IPv4-translated SIIT）整段阻断（#919）
+- pathx.SanitizeRel / IsSafeFileName 拒绝含 NUL 字节输入（防「..」+NUL 绕过）（#920）
+- errors.Kv(err) 返回防御性拷贝（对齐 Errors() 纪律，调用方改写不再污染错误状态）（#921）
+- cache.HashKey 按值解引用指针入摘要（顶层/字段/容器多级、环保护），值相等 key 相同（#922）
+- httpjson no-store 带值形态（no-store="x" / no-store=1）按指令名比对 fail-closed（#923）
+
+关联问题单：pkg#912、pkg#913、pkg#914、pkg#915、pkg#916、pkg#917、pkg#918、pkg#919、pkg#920、pkg#921、pkg#922、pkg#923。
+
 ## [v0.92.0] — 2026-12-26
 
 - feat(procfs): ParsePressure 解析并暴露 PSI 标准字段 avg60——PressureValues 增 Avg60 并纳入必填键校验，文档/单测同步（#908）
