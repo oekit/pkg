@@ -172,3 +172,46 @@ func TestCause_CycleTerminatesAndFollowsMultiBranch(t *testing.T) {
 		t.Fatalf("空多分支链 Cause = %v, want 原样返回", got)
 	}
 }
+
+// TestKv_ReturnsDefensiveCopy（#921）：Kv(err) 返回的切片不得是错误内部
+// kv 的引用——调用方原地交换/改写（排序、去重类算法形态）会改写错误自身
+// 状态，Error() 文本与后续 Kv() 随之漂移（对齐 #5 MultiError.Errors() 的
+// 防御性拷贝纪律）。
+func TestKv_ReturnsDefensiveCopy(t *testing.T) {
+	const wantErr = "query user: boom user_id=42 op=read"
+	err := Wrap(New("boom"), "query user", "user_id", 42, "op", "read")
+	if got := err.Error(); got != wantErr {
+		t.Fatalf("初始 Error() = %q, want %q", got, wantErr)
+	}
+
+	// ① 原地交换（排序算法的常见形态）
+	kv := Kv(err)
+	kv[0], kv[1] = kv[1], kv[0]
+	if got := err.Error(); got != wantErr {
+		t.Fatalf("调用方原地交换 kv 后 Error() 漂移: %q", got)
+	}
+	if got := Kv(err); len(got) != 4 || got[0] != "user_id" || got[1] != 42 {
+		t.Fatalf("调用方原地交换后 Kv(err) 被改写: %#v", got)
+	}
+
+	// ② 改写元素
+	kv2 := Kv(err)
+	kv2[0] = "hacked"
+	if got := err.Error(); got != wantErr {
+		t.Fatalf("调用方改写 kv 元素后 Error() 漂移: %q", got)
+	}
+	if got := Kv(err); got[0] != "user_id" {
+		t.Fatalf("调用方改写元素后 Kv(err) 被改写: %#v", got)
+	}
+
+	// ③ KVCarrier 接口口径同样拿到拷贝（errors.As 消费方）
+	var c KVCarrier
+	if !As(err, &c) {
+		t.Fatal("errors.As 应能识别 KVCarrier")
+	}
+	ckv := c.Kv()
+	ckv[0] = "hacked"
+	if got := err.Error(); got != wantErr {
+		t.Fatalf("经 KVCarrier.Kv() 改写后 Error() 漂移: %q", got)
+	}
+}

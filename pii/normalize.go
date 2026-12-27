@@ -58,16 +58,23 @@ func normalizeForDetect(s string) (norm string, origIdx []int) {
 	}
 
 	folded := make([]normRune, 0, len(s))
-	for i, r := range s {
+	// 宽度必须取 DecodeRuneInString 实际消费的字节数，不能用 utf8.RuneLen(r)
+	// （#912）：非法 UTF-8 字节解成 U+FFFD 只消费 1 字节，而 RuneLen(U+FFFD)
+	// == 3——随后输出循环按 size 切片，非法字节落在串尾即越界 panic、落在
+	// 串中则把后续字节重复拷入归一化文本（偏移表全体错位、形态漏检）。与
+	// stringx.ToCamelCase（#127）同型修复。
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		start := i
+		i += size
 		if isInvisible(r) {
 			continue
 		}
-		size := utf8.RuneLen(r)
 		if f := foldWidth(r); f != r {
-			folded = append(folded, normRune{r: f, start: i, size: size, folded: true})
+			folded = append(folded, normRune{r: f, start: start, size: size, folded: true})
 			continue
 		}
-		folded = append(folded, normRune{r: r, start: i, size: size})
+		folded = append(folded, normRune{r: r, start: start, size: size})
 	}
 
 	// 标记「数字 + 分隔符」整段中可折叠的分隔符：段必须以数字开头和结尾

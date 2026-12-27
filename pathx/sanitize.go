@@ -20,6 +20,9 @@ import "strings"
 //   - 越出根目录（"../x"、"/../x"、"a/../../x"）→ ok=false；
 //   - 清洗后为空（"."、"a/.." —— 指向仓库根目录本身，非具体条目）→ ok=false；
 //   - 空串 / 纯空白 → ok=false。
+//   - 含 NUL 字节（"\x00"）→ ok=false（#920）：按 C 字符串语义消费该路径的
+//     下游（C 绑定、归档解压器、sqlite 等）会在 NUL 处截断，段级 ".." 判定
+//     被 "..\x00/x" 截成 ".." 绕过；段内字节无论形态如何都不允许携带 NUL。
 //   - 盘符判定按**输出**首段（#253）："./C:/x"、"a/./C:/x" 这类带冗余段
 //     的输入，盘符段在输入下标非 0，此前按输入下标判定会被绕过——放行后
 //     落盘或再次拼接就得到绝对盘符路径，越出目标目录。
@@ -53,6 +56,12 @@ func SanitizeRelStrict(p string) (cleaned string, ok bool) {
 // sanitizeRel 是两档口径的共同实现；strict 决定 ".." 段是抵消还是直接拒绝。
 func sanitizeRel(p string, strict bool) (string, bool) {
 	if strings.TrimSpace(p) == "" {
+		return "", false
+	}
+	// NUL 字节闸门（#920）：与绝对路径同一档拒绝。段级 ".." 判定只看整段
+	// 字节相等，"..\x00/x" 过审后输出携带 NUL；下游按 C 字符串语义消费时
+	// 截断成 ".."，越出目标根目录（IsSafeFileName 经严格档同源继承此闸门）。
+	if strings.IndexByte(p, 0) >= 0 {
 		return "", false
 	}
 	norm := strings.ReplaceAll(p, "\\", "/")
