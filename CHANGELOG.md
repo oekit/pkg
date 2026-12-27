@@ -1,3 +1,9 @@
+## [v0.93.2] — 2026-12-28
+
+- fix: cron 步长溢出；AnyToFloat32 窄化溢出归零；resumable Sweep 竞态删除；procx nil ctx panic；pathx 全量预检 pattern 语法（#933 #935 #937 #939 #942）
+
+关联问题单：pkg#933、pkg#935、pkg#937、pkg#939、pkg#942。
+
 ## [v0.93.1] — 2026-12-27
 
 - procx: RunDetailed 对 MaxStdout<0 入口 fail-fast 返回 error（#929）
