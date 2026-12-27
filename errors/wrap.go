@@ -3,6 +3,7 @@ package errors
 import (
 	stderrors "errors"
 	"fmt"
+	"slices"
 )
 
 // Wrap 用 msg 包装 err 并返回新 err。err 为 nil 时返回 nil(不创建无意义包装)。
@@ -56,8 +57,12 @@ func (w *wrappedError) Unwrap() error {
 
 // Kv 返回本层 Wrap 附带的上下文 kv 对（#292 的结构化出口；经 KVCarrier
 // 接口被 errors.Kv / errors.KvFromChain 与 logx 类结构化日志出口消费）。
+//
+// 返回值是内部切片的**防御性拷贝**（#921，对齐 MultiError.Errors 的 #5
+// 纪律）：调用方原地排序/去重/改写元素均不影响错误自身状态——Error() 文本
+// 与后续 Kv() 结果不随之漂移。kv 量级个位数，拷贝成本可忽略。
 func (w *wrappedError) Kv() []any {
-	return w.kv
+	return slices.Clone(w.kv)
 }
 
 // formatKV 把 k/v 对格式化成 "k1=v1 k2=v2" 形式。
@@ -92,6 +97,9 @@ type KVCarrier interface {
 
 // Kv 返回最外层 Wrap 附带的上下文 kv 对（#292）：无 kv 或 err 不携带 kv
 // （非本仓 Wrap 构造、已到链底）返回 nil。
+//
+// 本仓 Wrap 携带的 kv 以**防御性拷贝**返回（#921）：调用方原地改写返回值
+// 不会改写错误自身状态（Error() 文本与后续 Kv() 保持稳定）。
 //
 // 要**全量**收集多层 Wrap 的上下文用 KvFromChain。logx 侧消费形态（#412：
 // 错误字段名示范用 logx.ErrKey 常量——消费方业务仓有 logx 依赖，禁止手写

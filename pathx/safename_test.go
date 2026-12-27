@@ -45,6 +45,11 @@ func TestIsSafeFileName(t *testing.T) {
 		{"traversal backslash", `..\..\etc\passwd`, false},
 		{"dot segment inside", "a/./b", false},
 		{"parent inside", "a/../b", false},
+
+		// NUL 字节（#920）：C 字符串语义下截断，"..\x00" 变成 ".."
+		{"nul only", "\x00", false},
+		{"dotdot + nul", "..\x00", false},
+		{"nul inside name", "a\x00b.txt", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
