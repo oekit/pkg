@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -375,15 +376,30 @@ type Schema struct {
 	// ListKeys 期望为数组的键：标量 → 单元素数组（或空数组）；元素内标量 → 文本。
 	ListKeys map[string]bool
 	// OnMap 每个 map 在其子节点归一完成后的领域钩子（可 nil）。可增删改键。
+	// 注意：Normalize 以 UseNumber 解码（#918），m 里的数字值是 json.Number
+	// 而非 float64——需要取文本用 CoerceString（已识别 json.Number）。
 	OnMap func(m map[string]any)
 }
 
 // Normalize 把字符串位的 bool/数字统一转成文本（宽容留给格式，拦截留给白名单）。
 // raw 非法 JSON 时返回 error。
+//
+// 解码走 json.Decoder.UseNumber（#918）：`json.Unmarshal` 进 map[string]any 会把
+// 数字全部变 float64，>2^53 的整数（雪花 ID / 订单号常态量级）重序列化时末位被
+// 静默改写——归一只该改被 coerce 的键，schema 未声明的其它数字键同样被 float64
+// 往返改值。json.Number 以输入原文透传：coerceString 取 Number.String() 原样成
+// 文本，其余数字经 json.Marshal 原样输出字面量，>2^53 零损耗。
 func Normalize(raw json.RawMessage, schema *Schema) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := dec.Decode(&m); err != nil {
 		return "", err
+	}
+	// 与 json.Unmarshal 同口径：顶层值之后不允许多余内容。Decoder 默认只读
+	// 首个值、静默忽略尾随垃圾，不显式拒绝会把非法输入判成归一成功。
+	if _, err := dec.Token(); err != io.EOF {
+		return "", errors.New("jsonrepair: 归一输入在顶层值之后含多余内容")
 	}
 	if schema == nil {
 		schema = &Schema{}
@@ -443,9 +459,9 @@ func walkNormalize(m map[string]any, schema *Schema) {
 
 // ParseLenient 栅栏剥离 → 直接解析 → Repair 重试 → ExtractObject+Repair 重试
 // → ExtractArray+Repair 重试。schema 非 nil 时归一只服务修复链：每步先裸解析，
-// 失败才 Normalize 重试（#301）——完全合法的输入必须走精确路径，先归一会经
-// map[string]any 往返把数字全变 float64，>2^53 的整数（雪花 ID/订单号常态
-// 量级）在结构体目标上被静默改值。
+// 失败才 Normalize 重试（#301）——完全合法的输入必须走精确路径；归一兜底本身
+// 也走 json.Decoder.UseNumber 保住 >2^53 整数精度（#918，见 Normalize），两条
+// 路径都不再经 float64 往返静默改值。
 //
 // 抽取兜底对象面/数组面对称（issue #37）：此前只有 ExtractObject 一件，多段数组
 // 与散文含 '{' 的数组文本整段作废。顺序固定为「对象面先、数组面后」——目标类型
@@ -458,10 +474,10 @@ func ParseLenient(raw string, v any, schema *Schema) error {
 		return ErrEmptyInput
 	}
 	tryParse := func(c string) bool {
-		// 裸解析优先（#301）：合法输入零开销精确返回——Normalize 的
-		// Unmarshal→map[string]any→Marshal 往返会把数字全变 float64，先归一
-		// 等于剥夺精确解析的机会。归一只服务修复链：裸解析失败（畸形或类型
-		// 不合，如数字位的 bool 要靠 StringKeys 强转文本）才走 schema 归一。
+		// 裸解析优先（#301）：合法输入零开销精确返回。归一只服务修复链：
+		// 裸解析失败（畸形或类型不合，如数字位的 bool 要靠 StringKeys 强转
+		// 文本）才走 schema 归一；Normalize 内部 UseNumber 解码，>2^53 整数
+		// 在兜底路径上同样不被 float64 往返改写（#918）。
 		if json.Unmarshal([]byte(c), v) == nil {
 			return true
 		}
@@ -499,12 +515,16 @@ func ParseLenient(raw string, v any, schema *Schema) error {
 }
 
 // coerceString bool/数字 → 文本；字符串原样；其余（nil/对象/数组）不处理。
+// 数字含 json.Number（Normalize 的 UseNumber 解码产物，String() 取原文保精度）
+// 与 float64（调用方自带值 / 旧路径）。
 func coerceString(v any) (string, bool) {
 	switch t := v.(type) {
 	case string:
 		return t, true
 	case bool:
 		return fmt.Sprintf("%t", t), true
+	case json.Number:
+		return t.String(), true
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64), true
 	}

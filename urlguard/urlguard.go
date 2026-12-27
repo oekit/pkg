@@ -18,7 +18,10 @@
 // （224/4、240/4、ff00::/8、192.0.0.0/24、TEST-NET 192.0.2.0/24·198.51.100.0/24·
 // 203.0.113.0/24、基准测试 198.18.0.0/15）；域名 .internal / .local / .localdomain /
 // localhost（含子域）。
-// IPv4-mapped IPv6（::ffff:10.0.0.1）先归一化为 IPv4 再判定。
+// IPv4-mapped IPv6（::ffff:10.0.0.1）先归一化为 IPv4 再判定；IPv4-translated
+// 块 ::ffff:0:0:0/96（RFC 2765 SIIT——::ffff:0:127.0.0.1 即 127.0.0.1 的
+// translated 写法）不走 To4 归一（To4 只认规范 mapped 形态），由阻断清单
+// 显式整段阻断（#919）。
 //
 // IPv6 特殊用途段与 NAT64 段同样阻断：64:ff9b::/96（NAT64 well-known prefix——
 // 64:ff9b::7f00:1 即 127.0.0.1 的 IPv6 写法）、64:ff9b:1::/48（NAT64 local-use）、
@@ -406,7 +409,8 @@ func SafeDialFunc(next DialFunc) DialFunc {
 }
 
 // CheckIP 判定单个 IP 是否可放行（nil 返回 = 放行）。
-// IPv4-mapped IPv6 先归一化为 IPv4 再判定。
+// IPv4-mapped IPv6 先归一化为 IPv4 再判定；IPv4-translated（::ffff:0:a.b.c.d）
+// 由内置清单的 ::ffff:0:0:0/96 整段阻断（#919）。
 //
 // 判定顺序（pkg#91）：**内置判定在前、自定义判定在后**——内置的私网/保留段
 // 阻断是兜底（fail-closed），自定义判定（WithCheckIPFunc）在其之后叠加。
