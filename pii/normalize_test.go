@@ -152,3 +152,98 @@ func TestNormalizedHashCorrelates(t *testing.T) {
 		t.Fatal("hash 档不应原样输出")
 	}
 }
+
+// TestInvalidUTF8BytesInNormalize（#912）：日志混入二进制垃圾 / 被按字节截断
+// 的多字节字符是脱敏路径的常规输入。非法字节解成 U+FFFD 只消费 1 字节，宽度
+// 必须取实际消费宽度——RuneLen(U+FFFD)==3 会让输出循环按 3 字节切片，串尾
+// 越界 panic、串中把后续字节重复拷入归一化文本（偏移表错位、形态漏检）。
+func TestInvalidUTF8BytesInNormalize(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		norm string // 非空＝预期归一化文本；空＝应退回恒等映射（origIdx==nil）
+	}{
+		{"尾部裸非法字节", "13812345678\xff", ""},
+		{"尾部截断的三字节序列", "13812345678\xe4\xb8", ""},
+		{"尾部完整三字节 CJK", "13812345678\xe4\xb8\xad", ""},
+		{"中部非法字节", "13\xff812345678", ""},
+		{"中部截断序列", "138\xe4\xb81 2345678", ""},
+		{"全角数字 + 尾部非法字节", toFullWidth("13812345678") + "\xff", "13812345678\xff"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			norm, idx := normalizeForDetect(c.in)
+			if c.norm == "" {
+				if norm != c.in || idx != nil {
+					t.Fatalf("无实际改动应退回恒等映射: norm=%q idx=%v", norm, idx)
+				}
+				return
+			}
+			if norm != c.norm {
+				t.Fatalf("norm = %q, want %q", norm, c.norm)
+			}
+			if len(idx) != len(norm)+1 {
+				t.Fatalf("偏移表长度 %d != len(norm)+1 (%d)", len(idx), len(norm)+1)
+			}
+			for i, off := range idx {
+				if off < 0 || off > len(c.in) {
+					t.Fatalf("偏移表[%d]=%d 越出原串边界 %d", i, off, len(c.in))
+				}
+				if i > 0 && off < idx[i-1] {
+					t.Fatalf("偏移表非单调: idx[%d]=%d < idx[%d]=%d", i, off, i-1, idx[i-1])
+				}
+			}
+			if idx[len(idx)-1] != len(c.in) {
+				t.Fatalf("偏移表末位 = %d, want %d", idx[len(idx)-1], len(c.in))
+			}
+		})
+	}
+}
+
+// TestDetectApplyInvalidUTF8Inputs（#912）：issue 复现输入——合法手机号 + 尾部
+// 非法 UTF-8 字节 / 截断的多字节字符，Detect / Apply（含审计面）不得 panic，
+// 命中与 span 偏移必须正确；中间非法字节按 1 字节透传，不得因重复拷贝后续
+// 字节把数字段拼成形似号码（假命中）或拆坏本来命中的号码（漏检）。
+func TestDetectApplyInvalidUTF8Inputs(t *testing.T) {
+	restore(t)
+	fullWidth := toFullWidth("13812345678")
+	cases := []struct {
+		name       string
+		in         string
+		wantSpans  int
+		wantStart  int
+		wantEnd    int
+		wantMasked string
+	}{
+		{"尾部裸非法字节", "13812345678\xff", 1, 0, 11, "138****5678\xff"},
+		{"尾部截断的「中」", "13812345678\xe4\xb8", 1, 0, 11, "138****5678\xe4\xb8"},
+		{"尾部完整「中」", "13812345678\xe4\xb8\xad", 1, 0, 11, "138****5678中"},
+		{"中部非法字节不拼数字", "13\xff812345678", 0, 0, 0, "13\xff812345678"},
+		{"审计日志行尾部截断", "user 13812345678 logged in \xe4\xb8", 1, 5, 16, "user 138****5678 logged in \xe4\xb8"},
+		{"全角数字 + 尾部非法字节", fullWidth + "\xff", 1, 0, len(fullWidth), "138****5678\xff"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			spans := Detect(c.in)
+			if len(spans) != c.wantSpans {
+				t.Fatalf("Detect(%q) = %+v, want %d spans", c.in, spans, c.wantSpans)
+			}
+			if c.wantSpans > 0 {
+				sp := spans[0]
+				if sp.Kind != KindMobile {
+					t.Fatalf("Kind = %v, want %v", sp.Kind, KindMobile)
+				}
+				if sp.Start != c.wantStart || sp.End != c.wantEnd {
+					t.Fatalf("span = [%d,%d), want [%d,%d)（%q）", sp.Start, sp.End, c.wantStart, c.wantEnd, c.in[sp.Start:sp.End])
+				}
+			}
+			got, blocked := Apply(SurfaceAudit, c.in)
+			if blocked {
+				t.Fatalf("mask 缺省策略下 audit 面不应要求阻断: %q", c.in)
+			}
+			if got != c.wantMasked {
+				t.Fatalf("Apply(SurfaceAudit, %q) = %q, want %q", c.in, got, c.wantMasked)
+			}
+		})
+	}
+}

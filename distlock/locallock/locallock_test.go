@@ -238,3 +238,52 @@ func TestSweep(t *testing.T) {
 
 // 编译期钉住：实现 distlock.Locker。
 var _ distlock.Locker = (*Locker)(nil)
+
+// TestFallbackOwnerID_UniqueWithinProcess（#913）：crypto/rand 失败时的回退
+// 凭据必须兑现注释声称的不变量「单进程内互异」。旧实现取
+// hex(time.Now().String())[:32]——恰是时间串前 16 字节（年-月-日 时:分，
+// 分钟分辨率），同一分钟内两次调用逐字节相同，Unlock 只比字符串相等 ⇒
+// 跨 key 互解。连续取 1000 次（必在同一分钟内）断言全异且非空。
+func TestFallbackOwnerID_UniqueWithinProcess(t *testing.T) {
+	const n = 1000
+	seen := make(map[string]struct{}, n)
+	for i := 0; i < n; i++ {
+		id := fallbackOwnerID()
+		if id == "" {
+			t.Fatalf("第 %d 次回退凭据为空", i)
+		}
+		if _, dup := seen[id]; dup {
+			t.Fatalf("第 %d 次回退凭据碰撞: %q（同一进程内必须互异）", i, id)
+		}
+		seen[id] = struct{}{}
+	}
+}
+
+// TestFallbackOwnerID_ConcurrentUnique：并发取回退凭据同样互异（原子计数器，
+// -race 盯）。
+func TestFallbackOwnerID_ConcurrentUnique(t *testing.T) {
+	const workers, perWorker = 16, 200
+	out := make(chan string, workers*perWorker)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perWorker; j++ {
+				out <- fallbackOwnerID()
+			}
+		}()
+	}
+	wg.Wait()
+	close(out)
+	seen := make(map[string]struct{}, workers*perWorker)
+	for id := range out {
+		if _, dup := seen[id]; dup {
+			t.Fatalf("并发回退凭据碰撞: %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	if len(seen) != workers*perWorker {
+		t.Fatalf("凭据数 = %d, want %d", len(seen), workers*perWorker)
+	}
+}
