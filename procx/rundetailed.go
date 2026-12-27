@@ -292,7 +292,8 @@ type RunRequest struct {
 	// 本次执行后续行不再回调、stdout 全文仍采集兜底，宿主进程不受影响——
 	// 「不得 panic」不再是宿主进程的生死线，但仍是纪律（panic 后行回调丢失）。
 	OnLine func(string)
-	// MaxStdout stdout 采集上限（0 = 8MB 缺省）。
+	// MaxStdout stdout 采集上限（0 = 8MB 缺省；负数非法，RunDetailed 返回
+	// error，fail-fast——与 Grace / Timeout 的负数口径一致）。
 	MaxStdout int
 	// Stdin 可选：启动后写入子进程 stdin 并关闭（hookx 等交互式协议用）。
 	// 子进程不读 stdin 提前退出时写入失败静默容忍（printf 类命令无害）。
@@ -347,6 +348,14 @@ func RunDetailed(ctx context.Context, req RunRequest) (RunResult, error) {
 	// 「取 10 分钟缺省」，负值在派发前拒绝（Executor 面也看不到这次请求）。
 	if req.Timeout < 0 {
 		return RunResult{ExitCode: -1}, fmt.Errorf("procx: Timeout 不能为负数: %v", req.Timeout)
+	}
+	// MaxStdout 与 Grace / Timeout 同口径 fail-fast（#929）：负数几乎必然是
+	// 笔误（如按「预算 − 开销」算穿成负值、或把 -1 当「不限制」），此前
+	// outLimit <= 0 一律归一为 8MB 缺省 ⇒ 非法配置被静默当成缺省档截断，
+	// 排障只看到「正常截断」看不到「配置非法」。0 仍是「取 8MB 缺省」，
+	// 负值在派发前拒绝（Executor 面也看不到这次请求）。
+	if req.MaxStdout < 0 {
+		return RunResult{ExitCode: -1}, fmt.Errorf("procx: MaxStdout 不能为负数: %d", req.MaxStdout)
 	}
 	timeout := req.Timeout
 	if timeout == 0 {
