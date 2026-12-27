@@ -208,9 +208,8 @@ func (l *Locker) Lock(ctx context.Context, key string, ttl, timeout time.Duratio
 // Unlock 实现 [distlock.Locker.Unlock]：ownerID 必须匹配当前有效租约。
 // 锁不存在 / 已过期（他人可接管）/ 已易主 ⇒ ErrLockNotHeld（调用方不得
 // 继续假装持有）；匹配 ⇒ 删除并返回 nil。nil ctx 与其它入口同口径接受
-// （本操作不消费 ctx，归一后不使用）。
+// （本操作不消费 ctx，无需归一，nil 也不会 panic）。
 func (l *Locker) Unlock(ctx context.Context, key, ownerID string) error {
-	_ = contextx.OrBackground(ctx)
 	if ownerID == "" {
 		return distlock.ErrLockNotHeld
 	}
