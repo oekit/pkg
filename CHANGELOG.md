@@ -1,3 +1,9 @@
+## [v0.93.1] — 2026-12-27
+
+- procx: RunDetailed 对 MaxStdout<0 入口 fail-fast 返回 error（#929）
+
+关联问题单：pkg#929。
+
 ## [v0.93.0] — 2026-12-27
 
 - pii.normalizeForDetect 对非法 UTF-8 字节不再越界 panic（按实际消费宽度解码，Detect/Apply 全路径）（#912）
