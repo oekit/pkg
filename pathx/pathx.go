@@ -71,10 +71,20 @@ func MatchesPath(patterns []string, path string) bool {
 // 判据建议用它——匹配失败与判据失效必须可区分，否则配置错误就是 fail-open。
 //
 // 空串 pattern 与 MatchesPath 同口径：跳过（不算错误）。
+//
+// 校验覆盖 patterns 里的每一条：先完整校验语法再匹配，避免前面的合法
+// pattern 一旦匹配成功就提前返回 (true, nil)、排在后面的非法 pattern 被
+// 短路跳过而错误不可见。
 func MatchesPathStrict(patterns []string, path string) (bool, error) {
 	path = filepath.ToSlash(strings.TrimSpace(path))
 	if path == "" {
 		return false, nil
+	}
+
+	for _, pattern := range patterns {
+		if err := ValidatePattern(pattern); err != nil {
+			return false, err
+		}
 	}
 
 	for _, pattern := range patterns {
