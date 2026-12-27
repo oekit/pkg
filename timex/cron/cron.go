@@ -427,9 +427,7 @@ func parseRange(s string, min, max uint64, bits *uint64, normalize func(uint64) 
 			return nil
 		}
 		// "*/n"：整域步进
-		for i := min; i <= max; i += step {
-			*bits |= 1 << norm(i)
-		}
+		stepBits(min, max, step, func(i uint64) { *bits |= 1 << norm(i) })
 		return nil
 	}
 
@@ -450,9 +448,7 @@ func parseRange(s string, min, max uint64, bits *uint64, normalize func(uint64) 
 		if start < min || end > max {
 			return errors.Newf("out of range [%d, %d]: %s", min, max, s)
 		}
-		for i := start; i <= end; i += step {
-			*bits |= 1 << norm(i)
-		}
+		stepBits(start, end, step, func(i uint64) { *bits |= 1 << norm(i) })
 		return nil
 	}
 
@@ -473,14 +469,29 @@ func parseRange(s string, min, max uint64, bits *uint64, normalize func(uint64) 
 		// 单值步长 "N/step"：从 N（归一后）步进到字段最大值（终点见
 		// stepTop 说明）
 		start = norm(start)
-		for i := start; i <= stepTop; i += step {
-			*bits |= 1 << i
-		}
+		stepBits(start, stepTop, step, func(i uint64) { *bits |= 1 << i })
 		return nil
 	}
 	// 纯单值（含 dow 的 "7"）：只置位，不步进
 	*bits |= 1 << norm(start)
 	return nil
+}
+
+// stepBits 在闭区间 [start, end] 上按 step 步进，把每个命中值交给 set 落位。
+//
+// 步长取自 uint64 全域（splitStep 只拦 0），`i += step` 对接近 2^64 的步长
+// 会回绕到 start 之下，回绕后的值仍 <= end ⇒ 循环继续把域内低位全部置位
+// （#933：`5-10/18446744073709551615` 曾静默置位 0..5，而非仅 5）。这里先判
+// 步长是否越过剩余区间（step > end-i），越过即停——数学上步长越过区间就
+// 没有下一个命中值，既不做会回绕的加法，也不拒绝既有可解析输入。
+func stepBits(start, end, step uint64, set func(uint64)) {
+	for i := start; i <= end; {
+		set(i)
+		if step > end-i {
+			return
+		}
+		i += step
+	}
 }
 
 func parseUint(s string) (uint64, error) {
