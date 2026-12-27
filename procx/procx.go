@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/errors"
 )
 
@@ -105,6 +106,10 @@ type Result struct {
 // windows 关闭 Job 句柄触发 KILL_ON_JOB_CLOSE——守护化残留的孙进程不因主
 // 进程退出而泄漏（Command 形态没有这个挂点，见包文档）。
 func Run(ctx context.Context, name string, args []string, opts ...RunOption) (*Result, error) {
+	// nil ctx 兜底单源（#529/#554，与 RunDetailed 入口同口径）：newCmd 内部
+	// 的 OrBackground 只覆盖 CommandContext；Run 自身后续仍用 ctx 调
+	// ctx.Err() 与 context.WithoutCancel(ctx)——不归一会在收尾处 nil 解引用 panic。
+	ctx = contextx.OrBackground(ctx)
 	var c config
 	c.grace = defaultGrace
 	for _, o := range opts {
