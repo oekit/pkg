@@ -298,9 +298,22 @@ func AnyToFloat64(v any) float64 {
 	return 0
 }
 
-// AnyToFloat32 任意类型转 float32，无法转换返回 0。
+// AnyToFloat32 任意类型转 float32，无法转换或有限值超出 float32 表示范围返回 0。
+//
+// 窄化溢出归零（#935）：AnyToFloat64 走 64 位解析/数值，有限但 |v| 超出
+// float32 范围的输入（"1e39" / 1e39 / json.Number("1e39")——JSON 解到 any
+// 默认就是 float64）直接 float32(f) 会静默产出 ±Inf。同族入口的口径都是
+// 「装不下按无法转换返回 0」（Str2Float32/BytesToFloat32 的 ParseFloat
+// (...,32) 越界错、AnyToInt32/AnyToUint64 越界归零），这里对齐；显式 ±Inf /
+// NaN 输入（如字符串 "Inf"/"NaN"）不是窄化造成的，原样保留——与
+// Str2Float32("Inf", 0) 的结论一致。
 func AnyToFloat32(v any) float32 {
-	return float32(AnyToFloat64(v))
+	f := AnyToFloat64(v)
+	f32 := float32(f)
+	if math.IsInf(float64(f32), 0) && !math.IsInf(f, 0) {
+		return 0
+	}
+	return f32
 }
 
 // AnyToBool 任意类型转 bool，无法转换返回 false。
