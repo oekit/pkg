@@ -17,8 +17,11 @@ package httpjson
 //     带着本选项执行时按无条件请求处理，不注入；
 //  4. **Cache-Control: no-store 不落存储**（#288）：RFC 9111 §5.2.2.5，
 //     no-store 指示任何 cache MUST NOT store——凭据端点、审计端点、一次性
-//     token 端点是典型。只 gate no-store：no-cache（可存但须验证）与条件
-//     请求面天然兼容；private 只约束共享缓存，进程内 store 是 private
+//     token 端点是典型。指令按指令名比对（RFC 9111 §5.2 的
+//     cache-directive = token [ "=" ( token / quoted-string ) ]）：带值畸形
+//     形态（no-store="x" / no-store=1）对「禁止存储」仍 fail-closed 按
+//     no-store 处理（#923）。只 gate no-store：no-cache（可存但须验证）与
+//     条件请求面天然兼容；private 只约束共享缓存，进程内 store 是 private
 //     cache 可存。
 //
 // **缓存键纪律**（#290）：影响响应的请求头必须进键——key 只含 method+URL
@@ -54,7 +57,9 @@ type RequestOption func(*Request)
 // WithETag 为本次请求启用条件请求（#269）：命中缓存（store.Get(key) 有值）
 // 时注入 If-None-Match；服务端 304 时重放缓存体为 200 形响应（out 按正常
 // 200 路径解码）；响应带 ETag 头且**未带 Cache-Control: no-store**（#288）
-// 时把 (etag, body) 回写存储；ETag 头缺席则不回写（下次请求也就无从注入）。
+// 时把 (etag, body) 回写存储；no-store 按指令名判定（大小写不敏感，带值畸形
+// 形态 no-store="x" / no-store=1 同样 fail-closed，#923）；ETag 头缺席则不
+// 回写（下次请求也就无从注入）。
 //
 // 边界：
 //   - store 为 nil 或 key 为空串是调用方配置错误，构造期 panic（仓规总则

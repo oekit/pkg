@@ -72,6 +72,7 @@ var blockedCIDRSpecs = []string{
 	"::1/128",         // IPv6 loopback
 	"::/128",          // IPv6 未指定
 	"::/96",           // IPv4-compatible（::127.0.0.1 即 127.0.0.1 的 IPv6 写法；RFC 4291 已废弃）
+	"::ffff:0:0:0/96", // IPv4-translated（RFC 2765 SIIT；::ffff:0:127.0.0.1 即 127.0.0.1 的 translated 写法——To4 只认规范 mapped 形态，本段须显式入清单，#919）
 	"fe80::/10",       // IPv6 链路本地
 	"fc00::/7",        // IPv6 ULA
 	"fec0::/10",       // IPv6 site-local（RFC 3879 已废弃，企业网历史在用）
@@ -106,8 +107,10 @@ func BlockedCIDRSpecs() []string {
 // IsBlockedIP 报告 ip 是否落在缺省阻断网段内（core#132 的薄判定 API）：
 // 纯清单判定，不含任何豁免语义（WithAllowPrivate 等构造态豁免是 Guard
 // 实例的维度，与本函数无关）。IPv4-mapped IPv6（::ffff:10.0.0.1）先归一化
-// 为 IPv4 再判定，与 Guard.CheckIP 同口径；ip 为 nil 返回 false（nil 不是
-// 地址，判定无意义——Guard.CheckIP 对 nil 显式报错，这里只做清单查询）。
+// 为 IPv4 再判定，与 Guard.CheckIP 同口径；IPv4-translated（::ffff:0:a.b.c.d）
+// 不是 To4 认的规范 mapped 形态，由清单里的 ::ffff:0:0:0/96 整段命中（#919）。
+// ip 为 nil 返回 false（nil 不是地址，判定无意义——Guard.CheckIP 对 nil 显式
+// 报错，这里只做清单查询）。
 func IsBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return false
