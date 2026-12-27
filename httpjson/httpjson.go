@@ -194,11 +194,15 @@ func doSend(ctx context.Context, client *http.Client, req Request, method, ifNon
 }
 
 // cacheControlNoStore 判定 Cache-Control 头是否含 no-store 指令（#288）。
-// 头是多指令逗号分隔列表（"no-store, max-age=0"），按指令逐段比对，
-// 大小写不敏感（RFC 9111 §5.2 指令名不区分大小写）。
+// 头是多指令逗号分隔列表（"no-store, max-age=0"），按 RFC 9111 §5.2 的
+// cache-directive = token [ "=" ( token / quoted-string ) ] 取**指令名**比对
+// （指令名大小写不敏感）。带值形态（no-store="x" / no-store=1）虽属畸形
+// （§5.2.2.5 的 no-store 不带值），但对「禁止存储」这条安全相关指令，畸形
+// 落到可缓存一侧是 fail-open——一律按 no-store 处理（#923）。
 func cacheControlNoStore(cc string) bool {
 	for _, dir := range strings.Split(cc, ",") {
-		if strings.EqualFold(strings.TrimSpace(dir), "no-store") {
+		name, _, _ := strings.Cut(dir, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "no-store") {
 			return true
 		}
 	}
