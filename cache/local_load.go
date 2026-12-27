@@ -106,6 +106,15 @@ func (c *LocalCache[T]) load(ctx context.Context, key string, spec loadSpec[T], 
 	// 实现代调的用户回调，nil 接口不得原样透传（cachetest 契约
 	// nil_ctx_treated_as_background 钉住此口径）。
 	ctx = contextx.OrBackground(ctx)
+	// 入口取消检查（#915，对齐同包 Checker.Check 的「已取消的调用方在入口
+	// 直接返回」与 #853 locallock 口径）：读路径不看 ctx.Err() 时，已取消的
+	// 调用方会成为 flight leader 触发一次新的回源（Source 被真实调用且返回
+	// 成功值）——客户端断开/超时后的请求仍把负载完整传导到后端，网关超时
+	// 风暴放大为回源风暴。已取消即返回 ctx.Err()：不读缓存、不计读数、
+	// 不调 Source、不回填。
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// 1. 非删除式查看：未过期直接返回（null marker 命中 → (nil, nil) 防穿透）。
 	//    过期条目保留在表内——StaleIfError 需要过期真值在回源失败时仍可读
 	//    （惰性删除在此让位，回收交给后台清扫与其他读路径）

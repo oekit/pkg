@@ -279,7 +279,8 @@ type RunRequest struct {
 	// 叠加在 [ChildEnv] 基础集之上——绝不全量继承。工具自身的配置目录键
 	// （如 CLAUDE_CONFIG_DIR）在调用点按名显式声明。
 	Env []string
-	// Timeout 单次执行超时（0 = 10 分钟缺省）。
+	// Timeout 单次执行超时（0 = 10 分钟缺省；负数非法，RunDetailed 返回
+	// error，fail-fast——与 Grace 的负数口径一致）。
 	Timeout time.Duration
 	// Grace 取消/超时后的优雅终止宽限（0 = killGrace 3 秒缺省）。与 Run 形态
 	// WithGrace 同口径：宽限内每 10ms 探活，树死干净立即收手；到期仍有幸存者
@@ -340,8 +341,15 @@ func RunDetailed(ctx context.Context, req RunRequest) (RunResult, error) {
 	if req.Grace < 0 {
 		return RunResult{ExitCode: -1}, fmt.Errorf("procx: Grace 不能为负数: %v", req.Grace)
 	}
+	// Timeout 与 Grace 同口径 fail-fast（#917）：负数几乎必然是笔误（如把
+	// -time.Second 传进来），此前 timeout <= 0 一律归一为 10 分钟缺省 ⇒
+	// 期望「立即失败」的调用反而拿到完整 10 分钟预算把命令跑成功。0 仍是
+	// 「取 10 分钟缺省」，负值在派发前拒绝（Executor 面也看不到这次请求）。
+	if req.Timeout < 0 {
+		return RunResult{ExitCode: -1}, fmt.Errorf("procx: Timeout 不能为负数: %v", req.Timeout)
+	}
 	timeout := req.Timeout
-	if timeout <= 0 {
+	if timeout == 0 {
 		timeout = defaultTimeout
 	}
 	req.Timeout = timeout

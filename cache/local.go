@@ -591,6 +591,14 @@ func (c *LocalCache[T]) Refresh(ctx context.Context, key string) (*T, error) {
 	if c.cfg.Source == nil && c.cfg.SourceWithTTL == nil {
 		return nil, errors.New("cache Refresh: Source not configured")
 	}
+	// 已取消的调用方入口直接返回（#915，与 GetOrLoad/LocalCache.load 同口径）：
+	// 必须在 Del 之前判——否则先删掉旧条目再在加载入口返回 ctx.Err()，一次
+	// 被取消的刷新把 key 清空且没有回源。
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if e := c.Del(ctx, key); e != nil {
 		cacheLogger().Warn("local cache refresh del failed", "key", key, logkv.ErrKey, e)
 	}

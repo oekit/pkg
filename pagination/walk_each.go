@@ -48,8 +48,14 @@ var ErrNilYielder = pkgerrors.New("pagination: yield 不能为 nil")
 //     无法分页的原因）——按末尾收手、返回/流出已收集数据，优于空转到
 //     预算耗尽后整体报错丢全部；上一页快照按引用结构深拷贝（#285 逐值
 //     拷贝、#318 补齐指针元素形态），fetch 复用底层缓冲（pooled buffer
-//     原地覆写）不会造成别名误判；正常等长页序列（内容页页不同）不误判，
+//     原地覆写）不会造成别名误判；正常等长页序列（内容逐页不同）不误判，
 //     无进展收手不算自然结束、不报预算哨兵；
+//     ⚠️ 无进展收手走的是**成功路径**且**流出/返回的可能是不完整的半截
+//     结果**（#916 契约澄清）：判据只看「两页逐值相同」，诚实消费 page、
+//     只是两页内容恰好逐值相同的服务器（同状态批量行、同分钟心跳）同样
+//     命中——第 2 页起的条目被静默丢弃。需要告警/区分时用
+//     [WalkEachWithOptions] 的 [WalkOptions].OnNoProgress 观测出口；该检测
+//     不移除（#285 现场实证了它的价值），取舍显式声明于此；
 //   - budget 是页数上限（防失控护栏）：fetch 页数达到 budget 仍未走到
 //     短页/无进展时返回 ErrBudgetExceeded。budget <= 0 套用 [MaxWalkPages]
 //     默认上限（10000，与 Walk 同口径的硬防呆）——零值/漏配不再等于
@@ -82,6 +88,13 @@ var ErrNilYielder = pkgerrors.New("pagination: yield 不能为 nil")
 //	    },
 //	)
 func WalkEach[T any](ctx context.Context, budget int, fetch func(ctx context.Context, page int) ([]T, error), yield func(T) bool) error {
+	return WalkEachWithOptions(ctx, budget, fetch, yield, WalkOptions{})
+}
+
+// WalkEachWithOptions 与 [WalkEach] 同语义，另经 opts 暴露可选的观测出口
+// （#916）：无进展收手时回调 opts.OnNoProgress（见 [WalkOptions]）。opts 取
+// 零值即与 WalkEach 逐字节一致。
+func WalkEachWithOptions[T any](ctx context.Context, budget int, fetch func(ctx context.Context, page int) ([]T, error), yield func(T) bool, opts WalkOptions) error {
 	ctx = contextx.OrBackground(ctx) // nil ctx 兜底单源（#529 收割，原为内联形态）
 	if fetch == nil {
 		return ErrNilFetcher
@@ -97,11 +110,12 @@ func WalkEach[T any](ctx context.Context, budget int, fetch func(ctx context.Con
 	}
 
 	return walkPages(pageWalkConfig[T]{
-		ctx:      ctx,
-		op:       "WalkEach",
-		pageSize: 0, // 未知页长：按上一页长度/空页判定末页（见 WalkEach 文档）
-		maxPages: budget,
-		fetch:    fetch,
+		ctx:          ctx,
+		op:           "WalkEach",
+		pageSize:     0, // 未知页长：按上一页长度/空页判定末页（见 WalkEach 文档）
+		maxPages:     budget,
+		fetch:        fetch,
+		onNoProgress: opts.OnNoProgress,
 		visit: func(_ int, items, _ []T) bool {
 			for _, item := range items {
 				if !yield(item) {
