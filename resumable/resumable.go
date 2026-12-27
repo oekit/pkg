@@ -485,14 +485,22 @@ func (m *Manager) Sweep(ctx context.Context, olderThan time.Duration) (int, erro
 		}
 		var one []error
 		if s.Status == StatusUploading {
-			// 收片态：正常 Abandon 收口。若快照后会话被 Complete 抢进合并态，
-			// Abandon 原子拒绝（ErrMergeInProgress）——本轮跳过破坏性清理，
-			// 绝不删合并中正被读取的分片。
+			// 收片态：正常 Abandon 收口。快照（List）之后会话可能已被并发推到
+			// 新状态——Abandon 失败时一律跳过破坏性清理（「快照已过期不得按
+			// 旧状态删」与 Abort 的单点原子纪律同源，见 Abort 的注释与
+			// TestAbortVsMergeRaceKeepsChunks）：
+			//   - Merging（ErrMergeInProgress）：绝不删合并中正被读取的分片；
+			//   - Done（ErrSessionDone，#937）：会话刚完成、UpdatedAt 已刷新为
+			//     「新鲜」，都不是本次过期清扫对象——记录还必须保留以支撑
+			//     Complete 的 Done 幂等契约（文档：Done 态再来是幂等 nil），
+			//     删掉会让重试从 nil 变成 ErrSessionNotFound；
+			//   - 其余错误：状态未确认，不能删，记入 errs 上报。
 			if err := m.sessions.Abandon(ctx, s.ID); err != nil {
-				if stderrors.Is(err, ErrMergeInProgress) {
+				if stderrors.Is(err, ErrMergeInProgress) || stderrors.Is(err, ErrSessionDone) {
 					continue
 				}
-				one = append(one, err)
+				errs = append(errs, errors.Wrapf(err, "resumable: 清扫会话 %s", s.ID))
+				continue
 			}
 		}
 		// 合并态（卡死，如 Finish 失败）不走 Abandon（其契约拒绝 Merging，
