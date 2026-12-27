@@ -106,6 +106,38 @@ func TestMatchesPathStrict(t *testing.T) {
 	}
 }
 
+// TestMatchesPathStrict_AllPatternsValidated 钉住契约：严格档承诺
+// 「任一 pattern 语法非法时返回错误」，即使前面的合法 pattern 已经匹配、
+// 或非法 pattern 排在匹配项之后，也必须报错，而不是因短路提前返回 (true, nil)。
+func TestMatchesPathStrict_AllPatternsValidated(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		patterns []string
+		path     string
+	}{
+		{"match before invalid", []string{"*.go", "[abc"}, "a.go"},
+		{"empty before invalid", []string{"", "*.go", "[abc"}, "a.go"},
+		{"globstar match before invalid", []string{"vendor/**", "[abc"}, "vendor/x"},
+		{"invalid after valid no-match path", []string{"*.js", "[abc"}, "a.go"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := MatchesPathStrict(tt.patterns, tt.path)
+			if got {
+				t.Errorf("MatchesPathStrict(%v, %q) = true, want false when an invalid pattern exists", tt.patterns, tt.path)
+			}
+			if err == nil {
+				t.Fatalf("MatchesPathStrict(%v, %q) err = nil, want ErrBadPattern when an invalid pattern exists", tt.patterns, tt.path)
+			}
+			if !errors.Is(err, filepath.ErrBadPattern) {
+				t.Fatalf("错误应可 errors.Is(err, filepath.ErrBadPattern) 判定, got %v", err)
+			}
+			if !strings.Contains(err.Error(), "[abc") {
+				t.Fatalf("错误文本应带出问题 pattern %q, got %q", "[abc", err.Error())
+			}
+		})
+	}
+}
+
 // TestValidatePattern 钉住配置加载期预检原语（#252）：合法 nil / 非法可
 // errors.Is 判定 / 空串合法（与匹配函数的跳过口径一致）。
 func TestValidatePattern(t *testing.T) {
