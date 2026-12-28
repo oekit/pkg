@@ -44,7 +44,12 @@
 //     系统策略（典型做法：先解到 root-adjacent 临时目录再 rename 交付）；
 //   - 不背「root 内既有符号链接把写入引到 root 外」的 TOCTOU：Extract
 //     的穿越防线针对**归档条目名**；root 目录本身的可信性是调用方的前置
-//     条件（fresh 目录/staging 是推荐姿势）。
+//     条件（fresh 目录/staging 是推荐姿势）；
+//   - **资源上限缺省不设限**（#948）：Extract 不替调用方假定归档体量——
+//     用 WithMaxBytes（落盘总字节）/ WithMaxEntries（条目数，含跳过条目）
+//     设上限，超限即停返回 ErrExtractLimit 且落盘字节不越限；不设限时应
+//     在解压后的 tar 流上套 io.LimitReader 兜底（代价：截断成残档并留下
+//     半截文件）。
 //
 // Stats 语义：三个原语共用一个 Stats（Files/Dirs/Bytes/Skipped/
 // SkippedNames）——Scan 数的是「Write 会怎么流式分类」，Extract 数的是

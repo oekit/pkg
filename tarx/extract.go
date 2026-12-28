@@ -8,6 +8,7 @@ package tarx
 import (
 	"archive/tar"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,11 +18,44 @@ import (
 	"github.com/oekit/pkg/errors"
 )
 
+// ErrExtractLimit Extract 超出调用方设置的上限（WithMaxBytes / WithMaxEntries，
+// #948）：超限即停，已落地的条目保留，Stats 反映死前落地量（与流损坏错误同语义）。
+var ErrExtractLimit = errors.New("tarx: 解包超出资源上限")
+
 // ExtractOption Extract 的构造选项（仓规禁裸 Option）。
 type ExtractOption func(*extractConfig)
 
 type extractConfig struct {
-	symlinks bool
+	symlinks   bool
+	maxBytes   int64 // 0 = 不设限（缺省，保持既有行为，不 breaking）
+	maxEntries int   // 0 = 不设限
+}
+
+// WithMaxBytes 限制 Extract 落盘总字节数（#948）：常规文件内容字节合计超过
+// n 即停止解包并返回包装 [ErrExtractLimit] 的错误。当前条目在写入前按
+// tar header 的 Size 判定，落盘字节不会越过上限（未创建该条目的目标文件）。
+//
+// 缺省不设限（保持既有行为，不 breaking）。包自述威胁模型是「归档不可信」，
+// 一个高压缩比 tar（514 KB gzip → 256 MiB）就能把卷写满且 Extract 返回
+// err=nil——调用方按已知体量给上限；n < 1 是配置错误，构造期 panic（仓规总则①）。
+func WithMaxBytes(n int64) ExtractOption {
+	if n < 1 {
+		panic("tarx: WithMaxBytes 必须 ≥ 1（不设限请不传本选项，fail-fast，仓规总则①）")
+	}
+	return func(cfg *extractConfig) { cfg.maxBytes = n }
+}
+
+// WithMaxEntries 限制 Extract 读取的归档条目数（#948）：**含被跳过的条目**
+// （穿越条目/非常规类型/未开启链接语义的符号链接），超过 n 即停止解包并返回
+// 包装 [ErrExtractLimit] 的错误——防海量小文件耗尽 inode。
+//
+// 缺省不设限（保持既有行为，不 breaking）；n < 1 是配置错误，构造期 panic
+// （仓规总则①）。
+func WithMaxEntries(n int) ExtractOption {
+	if n < 1 {
+		panic("tarx: WithMaxEntries 必须 ≥ 1（不设限请不传本选项，fail-fast，仓规总则①）")
+	}
+	return func(cfg *extractConfig) { cfg.maxEntries = n }
 }
 
 // WithSymlinkExtract 落地符号链接条目（TypeSymlink）。
@@ -64,6 +98,11 @@ func WithSymlinkExtract() ExtractOption {
 //     的逃逸校验判定（见 WithSymlinks 的说明）；
 //   - 其余类型（hardlink/char/block/fifo/未知）跳过并计数点名。
 //
+// 资源上限（#948）：缺省不设限（保持既有行为）；WithMaxBytes / WithMaxEntries
+// 设置落盘总字节与条目数（含跳过条目）上限，超限即停并返回 [ErrExtractLimit]
+// （当前条目在落盘前判定，落盘字节不越过上限）。不设限的调用方应在解压后的
+// tar 流上套 io.LimitReader 兜底（代价：截断成残档并留下半截文件）。
+//
 // 错误语义：tar 流损坏/截断（含 Write 出错未写结束块的流）原样上抛——
 // 已落地的条目保留（调用方按 staging 策略处置），Stats 反映死前落地量；
 // root 不存在时自动创建。
@@ -82,6 +121,7 @@ func Extract(r io.Reader, root string, opts ...ExtractOption) (Stats, error) {
 	var st Stats
 	root = filepath.Clean(root)
 	tr := tar.NewReader(r)
+	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if stderrors.Is(err, io.EOF) {
@@ -89,6 +129,11 @@ func Extract(r io.Reader, root string, opts ...ExtractOption) (Stats, error) {
 		}
 		if err != nil {
 			return st, err
+		}
+		// 条目数上限（#948）：含被跳过的条目，先计数再判定。
+		entries++
+		if cfg.maxEntries > 0 && entries > cfg.maxEntries {
+			return st, fmt.Errorf("%w: 条目数超过上限 %d", ErrExtractLimit, cfg.maxEntries)
 		}
 		name := hdr.Name
 		target, ok := safeJoin(root, name)
@@ -120,7 +165,7 @@ func Extract(r io.Reader, root string, opts ...ExtractOption) (Stats, error) {
 			}
 			st.Dirs++
 		case tar.TypeReg:
-			if err := extractFile(tr, target, fs.FileMode(hdr.Mode)&os.ModePerm, &st); err != nil {
+			if err := extractFile(tr, target, fs.FileMode(hdr.Mode)&os.ModePerm, hdr.Size, &st, cfg.maxBytes); err != nil {
 				return st, err
 			}
 		case tar.TypeSymlink:
@@ -216,7 +261,12 @@ func symlinkInChain(root, target string) (string, bool) {
 // extractFile 落地单个常规文件：补父目录、create-or-truncate、按流长度
 // 原样写完（tar.Reader 保证读满 header.Size 即 EOF，多出来的字节属于
 // padding 不会混入）。
-func extractFile(tr *tar.Reader, target string, perm fs.FileMode, st *Stats) error {
+func extractFile(tr *tar.Reader, target string, perm fs.FileMode, size int64, st *Stats, maxBytes int64) error {
+	// 资源上限（#948）：按 header.Size 在创建目标文件/写入前判定，超限即停
+	// （不写半截，落盘字节不越过上限）。
+	if maxBytes > 0 && size > maxBytes-st.Bytes {
+		return fmt.Errorf("%w: 落盘字节将超过上限 %d（已落 %d 字节，本条 %d 字节）", ErrExtractLimit, maxBytes, st.Bytes, size)
+	}
 	if err := osEnsureDir(filepath.Dir(target)); err != nil {
 		return err
 	}
