@@ -32,9 +32,26 @@ package httpjson
 import (
 	"container/list"
 	"net/textproto"
+	"reflect"
 	"strings"
 	"sync"
 )
+
+// isNilStore 判定 ETagStore 接口值是否为 nil 或 typed-nil（如
+// (*memETagStore)(nil) 装进接口）——构造期 fail-fast 守卫必须两种都拦，
+// 否则放行后首个请求在 store.Get 上懒 panic（#947）。
+func isNilStore(v ETagStore) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
 
 // ETagStore 按请求键存取响应 ETag 与缓存体（#269）。
 //
@@ -62,9 +79,10 @@ type RequestOption func(*Request)
 // 回写（下次请求也就无从注入）。
 //
 // 边界：
-//   - store 为 nil 或 key 为空串是调用方配置错误，构造期 panic（仓规总则
-//     ①：fail-fast，与 cron 构造期校验同口径）——静默按无条件执行会把
-//     「配错了但没生效」藏到限流预算烧穿才发现；
+//   - store 为 nil（含 typed-nil，如 (*memETagStore)(nil)，#947）或 key 为
+//     空串是调用方配置错误，构造期 panic（仓规总则①：fail-fast，与 cron 构造
+//     期校验同口径）——静默按无条件执行会把「配错了但没生效」藏到限流预算
+//     烧穿才发现；
 //   - 只对 GET/HEAD 生效（写方法的 304 语义不同，见包文档第 3 条）；
 //   - 304 时回查存储若已被驱逐，降级为无条件重发一次（竞态纪律第 2 条）；
 //   - 来源标记（X-From-Cache 之类）刻意未做：DoJSON 的出参面只有 out 与
@@ -82,7 +100,7 @@ type RequestOption func(*Request)
 //	err := httpjson.DoJSON(ctx, client, req, &resp,
 //	    httpjson.WithETagVary(store, "GET "+url, "Accept", "Authorization"))
 func WithETag(store ETagStore, key string) RequestOption {
-	if store == nil {
+	if isNilStore(store) {
 		panic("httpjson: WithETag 的 store 为 nil——配了条件请求却不给存储是配置错误（fail-fast，仓规总则①）")
 	}
 	if key == "" {

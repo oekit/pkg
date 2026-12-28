@@ -252,6 +252,7 @@ func TestWithETag_FailFast(t *testing.T) {
 		key   string
 	}{
 		{"nil store", nil, "k"},
+		{"typed-nil store", (*memETagStore)(nil), "k"},
 		{"空 key", NewMemETagStore(), ""},
 	}
 	for _, tc := range cases {

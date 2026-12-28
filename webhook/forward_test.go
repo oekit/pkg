@@ -259,17 +259,44 @@ func TestMemoryCursorStore_Roundtrip(t *testing.T) {
 	}
 }
 
+// typedNilSource / typedNilSink 是 typed-nil 探针：指针接收者实现接口，
+// 零值指针装进接口后接口 != nil 但动态值为 nil（#947）。
+type typedNilSource struct{}
+
+func (*typedNilSource) FetchAfter(context.Context, uint64, int) ([]ForwardEvent, error) {
+	return nil, nil
+}
+
+type typedNilSink struct{}
+
+func (*typedNilSink) Forward(context.Context, []ForwardEvent) error { return nil }
+
+// typedNilSigner 同上，用于 WithWebhookSigner 的 typed-nil 探针（#947）。
+type typedNilSigner struct{}
+
+func (*typedNilSigner) Sign([]byte) (http.Header, error) { return nil, nil }
+
 func TestNewForwarder_FailFast(t *testing.T) {
 	sink := &stubSink{}
+	var (
+		nilStore  *MemoryCursorStore // typed-nil CursorStore
+		nilSource *typedNilSource    // typed-nil BatchSource
+		nilSink   *typedNilSink      // typed-nil ForwardSink
+	)
 	cases := []struct {
 		name string
 		fn   func()
 	}{
 		{"nil存储", func() { NewForwarder(nil, &cursorSource{}, []ForwardSink{sink}) }},
+		{"typed-nil存储", func() { NewForwarder(nilStore, &cursorSource{}, []ForwardSink{sink}) }},
 		{"nil批源", func() { NewForwarder(NewMemoryCursorStore(), nil, []ForwardSink{sink}) }},
+		{"typed-nil批源", func() { NewForwarder(NewMemoryCursorStore(), nilSource, []ForwardSink{sink}) }},
 		{"无sink", func() { NewForwarder(NewMemoryCursorStore(), &cursorSource{}, nil) }},
 		{"空sink", func() { NewForwarder(NewMemoryCursorStore(), &cursorSource{}, []ForwardSink{}) }},
 		{"nilsink", func() { NewForwarder(NewMemoryCursorStore(), &cursorSource{}, []ForwardSink{nil}) }},
+		{"typed-nilsink", func() {
+			NewForwarder(NewMemoryCursorStore(), &cursorSource{}, []ForwardSink{sink, nilSink})
+		}},
 		{"niloption", func() {
 			NewForwarder(NewMemoryCursorStore(), &cursorSource{}, []ForwardSink{sink}, nil)
 		}},
@@ -438,6 +465,10 @@ func TestWebhookSink_FailFast(t *testing.T) {
 	}{
 		{"空URL", func() { NewWebhookSink("") }},
 		{"nil签名器", func() { NewWebhookSink("http://x", WithWebhookSigner(nil)) }},
+		{"typed-nil签名器", func() {
+			var s *typedNilSigner
+			NewWebhookSink("http://x", WithWebhookSigner(s))
+		}},
 		{"nil客户端", func() { NewWebhookSink("http://x", WithWebhookClient(nil)) }},
 		{"niloption", func() { NewWebhookSink("http://x", nil) }},
 	}
