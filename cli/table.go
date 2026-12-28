@@ -16,8 +16,11 @@ import (
 // 列宽自适应：每列取该列所有单元格（含表头）的最大显示宽度，列与列之间
 // 隔两个空格。最后一列不补尾随空格。
 //
-// 单元格里的换行原样写出（表格不折行）——折行会让「一格一行」的读法失效，
-// 要折行请自己把内容拆成多行。
+// 单元格文本不折行（折行会让「一格一行」的读法失效，要折行请自己把内容拆成
+// 多行）；输出前经 sanitizeControl 归一（#952）：LF/CR/退格/TAB、DEL 与非
+// SGR 的 ESC（含 OSC）转义成 \xNN 字面量——载荷里的换行不能伪造额外表格
+// 行，CR/退格不能改写已写内容。合法 ANSI SGR 上色与三字节字符集转义
+// （#875 宽度口径：ESC ( B 等）原样保留。
 type Table struct {
 	headers []string
 	rows    [][]string
@@ -74,21 +77,35 @@ func (t *Table) Render(w io.Writer) {
 	if cols == 0 {
 		return
 	}
-	widths := make([]int, cols)
+	// #952 输出侧控制字符归一（LF 伪造行、CR/退格改写已写内容、OSC 改窗口
+	// 标题）：先归一再计宽/写出，二者用同一份文本，列对齐口径一致。
+	headers := make([]string, len(t.headers))
 	for i, h := range t.headers {
+		headers[i] = sanitizeControl(h)
+	}
+	rows := make([][]string, len(t.rows))
+	for r, row := range t.rows {
+		clean := make([]string, len(row))
+		for i, cell := range row {
+			clean[i] = sanitizeControl(cell)
+		}
+		rows[r] = clean
+	}
+	widths := make([]int, cols)
+	for i, h := range headers {
 		widths[i] = displayWidth(h)
 	}
-	for _, row := range t.rows {
+	for _, row := range rows {
 		for i, cell := range row {
 			if w := displayWidth(cell); w > widths[i] {
 				widths[i] = w
 			}
 		}
 	}
-	if len(t.headers) > 0 {
-		writeRow(w, t.headers, widths)
+	if len(headers) > 0 {
+		writeRow(w, headers, widths)
 	}
-	for _, row := range t.rows {
+	for _, row := range rows {
 		writeRow(w, row, widths)
 	}
 }

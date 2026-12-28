@@ -40,6 +40,9 @@ type ReportItem struct {
 // 它只负责渲染，不负责判断：哪些检查项算失败由调用方通过 Failures()/
 // Warnings() 自己看，退出码也由调用方定。报告是给人看的，退出码是给脚本
 // 看的，两者的口径不必相同。
+//
+// 输出前各文本字段经 sanitizeControl 归一（#952）：LF/CR/退格等控制字符
+// 转义成 \xNN 字面量，载荷里的换行不能伪造额外报告行；ANSI SGR 上色保留。
 type Report struct {
 	title       string
 	header      []string
@@ -174,13 +177,16 @@ func (r *Report) String() string {
 		return ""
 	}
 	var b strings.Builder
+	// #952 输出侧控制字符归一：标题/头部/名称/详情/建议/结论/结果都先经
+	// sanitizeControl（LF 伪造行、CR/退格改写已写内容、OSC 改窗口标题）；
+	// 列宽按归一后的文本计（与输出同一份文本，对齐口径一致）。
 	if r.title != "" {
-		b.WriteString(r.title)
+		b.WriteString(sanitizeControl(r.title))
 		b.WriteString("\n")
 	}
 	for _, line := range r.header {
 		b.WriteString("  ")
-		b.WriteString(line)
+		b.WriteString(sanitizeControl(line))
 		b.WriteString("\n")
 	}
 	if len(r.items) > 0 {
@@ -189,36 +195,37 @@ func (r *Report) String() string {
 		// 参差不齐，而这一列正是扫读时要看的那一列。
 		nameWidth := 0
 		for _, it := range r.items {
-			if w := displayWidth(it.Name); w > nameWidth {
+			if w := displayWidth(sanitizeControl(it.Name)); w > nameWidth {
 				nameWidth = w
 			}
 		}
 		for _, it := range r.items {
 			mark := statusMark(it.Status)
+			name := sanitizeControl(it.Name)
 			b.WriteString("  [")
 			b.WriteString(mark)
 			b.WriteString("] ")
-			b.WriteString(it.Name)
-			if it.Detail != "" {
-				b.WriteString(strings.Repeat(" ", nameWidth-displayWidth(it.Name)+1))
-				b.WriteString(it.Detail)
+			b.WriteString(name)
+			if detail := sanitizeControl(it.Detail); it.Detail != "" {
+				b.WriteString(strings.Repeat(" ", nameWidth-displayWidth(name)+1))
+				b.WriteString(detail)
 			}
 			b.WriteString("\n")
 			if it.Fix != "" {
 				// 缩进到名称列的起点，修复建议才看得出是挂在哪一项下面。
 				b.WriteString(strings.Repeat(" ", 2+len(statusMark(it.Status))+2+1))
 				b.WriteString("fix: ")
-				b.WriteString(it.Fix)
+				b.WriteString(sanitizeControl(it.Fix))
 				b.WriteString("\n")
 			}
 		}
 	}
 	for _, line := range r.conclusions {
-		b.WriteString(line)
+		b.WriteString(sanitizeControl(line))
 		b.WriteString("\n")
 	}
 	if r.result != "" {
-		b.WriteString(r.result)
+		b.WriteString(sanitizeControl(r.result))
 	} else {
 		b.WriteString(r.resultLine())
 	}
