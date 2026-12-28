@@ -1,10 +1,34 @@
 package procx
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
 )
+
+// validEnvEntryKey 判 env 条目的键侧形态（与 envx.checkKeyShape 同口径，
+// 收在此处避免 procx 反向依赖 envx）：键非空且无首尾空白。含 "=" 的条目
+// 按首个 "=" 切出键侧，裸名条目整串即键。
+func validEnvEntryKey(entry string) bool {
+	if i := strings.IndexByte(entry, '='); i >= 0 {
+		name := entry[:i]
+		return strings.TrimSpace(name) != "" && name == strings.TrimSpace(name)
+	}
+	return strings.TrimSpace(entry) != "" && entry == strings.TrimSpace(entry)
+}
+
+// mustValidEnvEntry 校验 env 构造入口的条目形态：键为空或带首尾空白即
+// 构造期 panic（fail-fast，仓规总则①；#949）。此前静默降级让畸形条目
+// 「看起来生效」：InheritAllExcept 的 "=NAME" 被忽略（剔除请求蒸发，泄漏侧
+// fail-open），ChildEnv 的 "=K=V" 被吞成永不命中的 keep 名（字面注入失效 +
+// 缺省值回归）。panic 文案只报入口与序号，不回显条目（条目可能含值）。
+func mustValidEnvEntry(kind string, index int, entry string) {
+	if validEnvEntryKey(entry) {
+		return
+	}
+	panic(fmt.Sprintf("procx: %s 第 %d 条条目的键为空或含首尾空白（fail-fast，仓规总则①）", kind, index))
+}
 
 // baseEnvAllow 子进程缺省环境白名单：路径/账户/临时目录/语言时区/终端/
 // 代理/CA 信任/windows 运行必需组。绝不全量继承——执行不可信内容（用户
@@ -68,7 +92,8 @@ func envAllowed(name string) bool {
 //
 // extra 两种形态：纯名（如 "HF_TOKEN"）从当前进程按名透传（不存在则丢弃）；
 // 含 "="（如 "HF_TOKEN=xxx"）按 KEY=VALUE 字面注入，且同名父进程值不透传
-// （每 key 唯一——environ 同名两项时子进程取值依 libc 实现而异）。
+// （每 key 唯一——environ 同名两项时子进程取值依 libc 实现而异）。键为空
+// 或带首尾空白的畸形条目构造期 panic（fail-fast，仓规总则①，#949）。
 //
 // 尾部固定追加 GIT_TERMINAL_PROMPT=0（git 弹终端提问会挂到超时）与 CI=1
 // （对非 git 子进程无害）；先到先得去重保证每 key 至多一项——显式给的
@@ -99,6 +124,9 @@ func envName(name string) string {
 }
 
 func ChildEnv(extra []string) []string {
+	for i, k := range extra {
+		mustValidEnvEntry("ChildEnv", i+1, k)
+	}
 	keep := map[string]bool{}
 	literal := map[string]string{} // 归一名 → KEY=VALUE
 	var litOrder []string
@@ -204,14 +232,17 @@ func ChildEnv(extra []string) []string {
 //     值就是用户的值（`CI=0` 不该被悄悄改成 `CI=1`），且每个 key 至多出现
 //     一次（environ 同名多项会让子进程取值依 libc 实现而异，runtime#31）。
 //
-// except 传 nil 即「全量继承 + 两条纪律」，这是最常见的用法。
+// except 含键为空或带首尾空白的畸形条目（如 "=SECRET_NAME"）时构造期
+// panic（fail-fast，仓规总则①，#949）——此前静默忽略，剔除请求蒸发、泄漏侧
+// fail-open。except 传 nil 即「全量继承 + 两条纪律」，这是最常见的用法。
 func InheritAllExcept(except []string) []string {
+	for i, k := range except {
+		mustValidEnvEntry("InheritAllExcept", i+1, k)
+	}
 	drop := make(map[string]bool, len(except))
 	for _, k := range except {
 		name, _, _ := strings.Cut(k, "=")
-		if name != "" {
-			drop[envName(name)] = true
-		}
+		drop[envName(name)] = true
 	}
 	parent := os.Environ()
 	out := make([]string, 0, len(parent)+2)
