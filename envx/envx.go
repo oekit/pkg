@@ -116,13 +116,20 @@ func ResolveWhitelist(entries []string) ([]string, error) {
 
 // ResolveWhitelistFrom 是 ResolveWhitelist 的纯函数形态：environ 由调用方
 // 提供（测试/自定义来源），判据与白名单语义一致（同样严格校验，不存在
-// 宽松/严格双档）。
+// 宽松/严格双档）。environ 内同名键按先到先得取值（#950，与 procx.ChildEnv
+// 及 libc getenv 口径一致——子进程实际拿到的就是第一个值）。
 func ResolveWhitelistFrom(environ, entries []string) ([]string, error) {
+	// #950：environ 内同名键按**先到先得**建表——与 procx.ChildEnv 的去重
+	// 纪律及 libc getenv 口径一致（environ 同名两项时子进程实际取首个）。
+	// 此前 host[k] = v 后写覆盖前写，envx 解析结论给最后一个值，与实际
+	// 生效的子进程环境（第一个值）相反，审计/脱敏账实不符。
 	host := make(map[string]string, len(environ))
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
 		if ok {
-			host[k] = v
+			if _, dup := host[k]; !dup {
+				host[k] = v
+			}
 		}
 	}
 	out := make([]string, 0, len(entries))
