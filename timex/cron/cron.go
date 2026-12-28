@@ -45,6 +45,11 @@ func Parse(spec string) (Schedule, error) {
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to parse duration %s", spec[7:])
 		}
+		// #954：@every 的非正 duration（-5m / 0s）是语义错误——解析面显式报错，
+		// 不再静默钳成 1s 固定调度（本想低频的任务变成每秒风暴）。
+		if d <= 0 {
+			return nil, errors.Newf("invalid duration after @every: duration 必须为正, got %v", d)
+		}
 		return Every(d), nil
 	}
 
@@ -112,7 +117,10 @@ func Parse(spec string) (Schedule, error) {
 // Every 返回一个以固定间隔调度的 Schedule。
 //
 // ⚠️ 语义三件套（[#184](https://github.com/oekit/pkg/issues/184)，此前零声明）：
-//   - duration < 1s **静默钳到 1s**（本调度器秒级粒度，ConstantDelaySchedule
+//   - duration <= 0 **panic**（#954，与同包 NewConstantDelaySchedule #468 /
+//     NewDelaySchedule #227 / NewRandomDelaySchedule 的 fail-fast 口径一致）——
+//     非正值是语义错误，不静默钳成 1s；Parse 的 "@every" 分支对非正值返回 error；
+//   - 0 < duration < 1s **静默钳到 1s**（本调度器秒级粒度，ConstantDelaySchedule
 //     沿用 robfig 形态）——配 Every(500ms) 期望半秒节奏会得到 1s，调度密度
 //     减半无任何信号；
 //   - 亚秒部分**截断**（1500ms ⇒ 1s）；
@@ -122,6 +130,11 @@ func Parse(spec string) (Schedule, error) {
 //
 // 需要亚秒级高频节奏不该用 cron——直接 go-timer/loop。
 func Every(duration time.Duration) ConstantDelaySchedule {
+	if duration <= 0 {
+		// #954：非正 duration 是语义错误（同包四个构造器对非正值全部 panic 的
+		// 自订口径）——此前负数/零与亚秒正值同走钳制分支，静默变成 1s 调度。
+		panic(fmt.Sprintf("cron: Every 参数非法: duration 必须为正, got %v", duration))
+	}
 	if duration < time.Second {
 		duration = time.Second
 	}
