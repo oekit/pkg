@@ -1,3 +1,9 @@
+## [v0.94.0] — 2026-12-28
+
+- httpjson：no-store 与 Vary 多条字段行合并、错误文本 URL query 脱敏（#946 #951 #953）；webhook/httpjson 构造期 typed-nil 守卫（#947）；tarx：Extract 资源上限 WithMaxBytes/WithMaxEntries 与 ErrExtractLimit（#948）；procx：环境构造畸形条目 fail-fast（#949）；envx：ResolveWhitelistFrom 重复键改先到先得（#950）；cli：Table/Report 输出控制字符归一（#952）；timex/cron：非正 duration panic/返回 error（#954）
+
+关联问题单：pkg#946、pkg#947、pkg#948、pkg#949、pkg#950、pkg#951、pkg#952、pkg#953、pkg#954。
+
 ## [v0.93.2] — 2026-12-28
 
 - fix: cron 步长溢出；AnyToFloat32 窄化溢出归零；resumable Sweep 竞态删除；procx nil ctx panic；pathx 全量预检 pattern 语法（#933 #935 #937 #939 #942）
