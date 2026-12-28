@@ -22,7 +22,8 @@ package httpjson
 //     形态（no-store="x" / no-store=1）对「禁止存储」仍 fail-closed 按
 //     no-store 处理（#923）。只 gate no-store：no-cache（可存但须验证）与
 //     条件请求面天然兼容；private 只约束共享缓存，进程内 store 是 private
-//     cache 可存。
+//     cache 可存。Cache-Control 拆成多条同名字段行（RFC 9110 §5.3 合并语义）
+//     时同口径处理（#946）。
 //
 // **缓存键纪律**（#290）：影响响应的请求头必须进键——key 只含 method+URL
 // 时，Authorization 轮换/换发会让凭据 A 与凭据 B 共享缓存条目（跨凭据缓存
@@ -117,6 +118,9 @@ func WithETag(store ETagStore, key string) RequestOption {
 // 实际生效的请求头**里的值并入缓存键——键形如
 // CanonicalETagKey(method, key, 值...)。凭据轮换（Authorization 换发）与
 // 版本协商（Accept 变体）天然分区，互不串缓存。
+//
+// vary 头有多条同名字段行（RFC 9110 §5.3 可合并语义）时按 ", " 拼接后
+// 入键（#951）——h.Get 只读首条行会让不同协商状态共用分区。
 //
 // varyHeaders 为空等价 WithETag；头名空串/纯空白是配置错误，构造期 panic
 // （仓规总则①）。Request.Header 钩子会为键派生**多调一次**（作用于独立

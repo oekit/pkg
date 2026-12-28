@@ -22,6 +22,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -89,9 +90,12 @@ func DoJSON(ctx context.Context, client *http.Client, req Request, out any, opts
 		if req.Header != nil {
 			req.Header(h)
 		}
+		// #951：vary 头按多条字段行的合并语义取值（RFC 9110 §5.3：同名字段
+		// 行以逗号拼接等价于单行列表）——此前 h.Get 只读首条字段行，多行
+		// Accept 等列表型头时分区键丢值，不同协商状态共用一个分区。
 		vals := make([]string, len(req.etagVary))
 		for i, name := range req.etagVary {
-			vals[i] = h.Get(name)
+			vals[i] = strings.Join(h.Values(name), ", ")
 		}
 		req.etagKey = CanonicalETagKey(method, req.etagKey, vals...)
 	}
@@ -166,7 +170,7 @@ func doSend(ctx context.Context, client *http.Client, req Request, method, ifNon
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, req.URL, body)
 	if err != nil {
-		return 0, nil, "", false, false, pkgerrors.Wrapf(err, "构造请求失败")
+		return 0, nil, "", false, false, pkgerrors.Wrapf(redactTransportErrorURL(err), "构造请求失败")
 	}
 	if req.Header != nil {
 		req.Header(httpReq.Header)
@@ -176,10 +180,14 @@ func doSend(ctx context.Context, client *http.Client, req Request, method, ifNon
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return 0, nil, "", false, false, pkgerrors.Wrapf(err, "请求失败")
+		return 0, nil, "", false, false, pkgerrors.Wrapf(redactTransportErrorURL(err), "请求失败")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	noStore := cacheControlNoStore(resp.Header.Get("Cache-Control"))
+	// #946：Cache-Control 可能拆成多条同名字段行（RFC 9110 §5.3 可合并
+	// 语义，网关/转译层常见产物）——Header.Get 只读首条，第二条行里的
+	// no-store 会被无视、fail-closed 门禁重新 fail-open。这里把多行按合并
+	// 语义拼接后交给指令解析。
+	noStore := cacheControlNoStore(strings.Join(resp.Header.Values("Cache-Control"), ", "))
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	// 排空剩余响应体，连接才能被复用（见 drainBody）。
 	drainBody(resp.Body)
@@ -191,6 +199,43 @@ func doSend(ctx context.Context, client *http.Client, req Request, method, ifNon
 		raw = raw[:maxBody]
 	}
 	return resp.StatusCode, raw, resp.Header.Get("ETag"), noStore, truncated, nil
+}
+
+// redactTransportErrorURL 把传输层失败错误链里的 *url.Error 的 URL 裁到
+// scheme://host/path（query 非空时追加占位 "?***"，#953）。
+//
+// 标准库 *url.Error.Error() 打印 Op "URL": Err——URL 含完整 query；net/http
+// 只把 userinfo 里的密码掩码，query 原样。token-in-query 形态的凭据
+// （access_token / private_token / 签名参数）随每次传输层失败（连接被拒、
+// 超时、TLS 握手失败）落进日志。统一在错误出口前归一：不依赖词表、fail-
+// closed（签名类参数一并覆盖）；就地改写 ue.URL，Err 与错误链原样保留，
+// errors.As(err, *url.Error) 仍可穿透。非 *url.Error 原样返回。
+func redactTransportErrorURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) || ue == nil {
+		return err
+	}
+	ue.URL = redactErrorURL(ue.URL)
+	return err
+}
+
+// redactErrorURL 把原始 URL 串裁成 scheme://host/path[?***]。畸形 URL
+// （url.Parse 自身失败）兜底按第一个 '?' 硬切，同样不回显 query。
+func redactErrorURL(raw string) string {
+	u, parseErr := url.Parse(raw)
+	if parseErr != nil {
+		if i := strings.IndexByte(raw, '?'); i >= 0 {
+			return raw[:i] + "?***"
+		}
+		return raw
+	}
+	hasQuery := u.RawQuery != "" || u.ForceQuery
+	u.RawQuery, u.ForceQuery, u.Fragment = "", false, ""
+	out := u.String()
+	if hasQuery {
+		out += "?***"
+	}
+	return out
 }
 
 // cacheControlNoStore 判定 Cache-Control 头是否含 no-store 指令（#288）。
@@ -258,14 +303,14 @@ func DoRaw(ctx context.Context, client *http.Client, req Request, limit int64) (
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, req.URL, body)
 	if err != nil {
-		return RawResponse{}, pkgerrors.Wrapf(err, "构造请求失败")
+		return RawResponse{}, pkgerrors.Wrapf(redactTransportErrorURL(err), "构造请求失败")
 	}
 	if req.Header != nil {
 		req.Header(httpReq.Header)
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return RawResponse{}, pkgerrors.Wrapf(err, "请求失败")
+		return RawResponse{}, pkgerrors.Wrapf(redactTransportErrorURL(err), "请求失败")
 	}
 	defer func() { _ = resp.Body.Close() }()
 
