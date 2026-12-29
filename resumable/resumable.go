@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/internal/nilcheck"
 	"github.com/oekit/pkg/stringx"
 )
 
@@ -234,10 +235,11 @@ func WithMaxChunks(n int) ManagerOption {
 	}
 }
 
-// NewManager 构造 Manager。任一 store 为 nil 立即 panic（仓规总则①：
-// 构造期非法值 fail-fast——nil store 到第一个调用点才炸就晚了）。
+// NewManager 构造 Manager。任一 store 为 nil（含 typed-nil，如
+// (*MemSessionStore)(nil)，#966）立即 panic（仓规总则①：构造期非法值
+// fail-fast——nil store 到第一个调用点才炸就晚了）。
 func NewManager(sessions SessionStore, chunks ChunkStore, opts ...ManagerOption) *Manager {
-	if sessions == nil || chunks == nil {
+	if nilcheck.IsNilInterface(sessions) || nilcheck.IsNilInterface(chunks) {
 		panic("resumable: NewManager: store 不可为 nil")
 	}
 	m := &Manager{sessions: sessions, chunks: chunks, maxChunks: DefaultMaxChunks}

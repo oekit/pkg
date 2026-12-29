@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/oekit/pkg/container"
+	"github.com/oekit/pkg/internal/nilcheck"
 )
 
 // Registry per-platform 验签器注册表：按平台名路由到对应 Validator。
@@ -26,13 +27,13 @@ func NewRegistry() *Registry {
 }
 
 // Register 注册/替换平台的验证器（后写生效——轮换签名密钥时以同名替换
-// 平滑热更）。platform 空串或 validator 为 nil 是构造期配置错误，panic
-// （fail-fast，仓规总则①）。
+// 平滑热更）。platform 空串或 validator 为 nil（含 typed-nil，如
+// (*HMACValidator)(nil)，#966）是构造期配置错误，panic（fail-fast，仓规总则①）。
 func (rg *Registry) Register(platform string, v Validator) {
 	if platform == "" {
 		panic("webhook: Registry.Register 的 platform 为空串（fail-fast，仓规总则①）")
 	}
-	if v == nil {
+	if nilcheck.IsNilInterface(v) {
 		panic(fmt.Sprintf("webhook: 平台 %q 注册的 Validator 为 nil（fail-fast，仓规总则①）", platform))
 	}
 	rg.m.Set(platform, v)
