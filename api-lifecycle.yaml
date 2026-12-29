@@ -230,6 +230,10 @@ packages:
     level: Experimental
     since: v0.61.0
     reason: internal 内部件，Go 可见性规则已挡住外部引用，无对外承诺；实测无外部消费方（0 个仓）；登记只为「清单覆盖全部生产包」判据不留暗角。
+  - pkg: internal/nilcheck
+    level: Experimental
+    since: v0.94.0
+    reason: internal 内部件（fail-fast 守卫的 typed-nil 判定单源，#966），Go 可见性规则已挡住外部引用，无对外承诺；实测无外部消费方（0 个仓）；登记只为「清单覆盖全部生产包」判据不留暗角。
   - pkg: internal/singleflight
     level: Experimental
     since: v0.61.0

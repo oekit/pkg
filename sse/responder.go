@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/oekit/pkg/internal/nilcheck"
 )
 
 // ReplayFunc 游标窗口取数：返回所有 ID 大于 after 的事件，**按 ID 升序**
@@ -56,9 +58,10 @@ func WithHeartbeatComment(comment string) ResponderOption {
 // 回放查询可随连接生命周期中止，不必空跑完整个窗口。
 //
 // src 为实时面（[Hub] 或宿主自有 [Source] 实现），replay 为取数面；二者
-// nil panic（构造期 fail-fast，仓规总则①）。
+// nil panic（构造期 fail-fast，仓规总则①）。nil 判定含 typed-nil（如
+// (*Hub)(nil) 装进 Source 接口，#966）。
 func NewResponder(src Source, replay ReplayFunc, opts ...ResponderOption) *Responder {
-	if src == nil {
+	if nilcheck.IsNilInterface(src) {
 		panic("sse: NewResponder 缺实时面 Source（fail-fast，仓规总则①）")
 	}
 	if replay == nil {

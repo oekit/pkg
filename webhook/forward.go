@@ -25,28 +25,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"sync"
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/internal/nilcheck"
 )
-
-// isNilInterface 判定接口值是否为 nil 或 typed-nil（接口非 nil 但动态值
-// 是可 nil 种类的零值，如 (*MyStore)(nil)）——fail-fast 守卫必须两种都拦，
-// 否则放行后在首次使用点懒 panic（#947）。
-func isNilInterface(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
 
 // 转发面错误哨兵（errors.Is 判定）。
 var (
@@ -182,17 +166,17 @@ func WithForwardBatchLimit(n int) ForwarderOption {
 // options 含 nil 均是构造期配置错误，panic（fail-fast，仓规总则①）。
 // 上述 nil 判定含 typed-nil（如 (*MyCursorStore)(nil) 装进接口，#947）。
 func NewForwarder(store CursorStore, src BatchSource, sinks []ForwardSink, opts ...ForwarderOption) *Forwarder {
-	if isNilInterface(store) {
+	if nilcheck.IsNilInterface(store) {
 		panic("webhook: Forwarder 的游标存储为 nil（fail-fast，仓规总则①）")
 	}
-	if isNilInterface(src) {
+	if nilcheck.IsNilInterface(src) {
 		panic("webhook: Forwarder 的批源为 nil（fail-fast，仓规总则①）")
 	}
 	if len(sinks) == 0 {
 		panic("webhook: Forwarder 需要至少一个 sink（fail-fast，仓规总则①）")
 	}
 	for i, s := range sinks {
-		if isNilInterface(s) {
+		if nilcheck.IsNilInterface(s) {
 			panic(fmt.Sprintf("webhook: Forwarder sink #%d 为 nil（fail-fast，仓规总则①）", i))
 		}
 	}
@@ -273,7 +257,7 @@ type WebhookSinkOption func(*WebhookSink)
 // 包文档发出侧↔收侧配对表）。nil（含 typed-nil，#947）是配置错误，panic。
 func WithWebhookSigner(s Signer) WebhookSinkOption {
 	return func(w *WebhookSink) {
-		if isNilInterface(s) {
+		if nilcheck.IsNilInterface(s) {
 			panic("webhook: WithWebhookSigner 的签名器为 nil（fail-fast，仓规总则①）")
 		}
 		w.signer = s
