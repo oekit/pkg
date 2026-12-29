@@ -113,6 +113,18 @@ func DoJSON(ctx context.Context, client *http.Client, req Request, out any, opts
 			return err
 		}
 		if code == http.StatusNotModified && ifNoneMatch != "" {
+			// #964：304 响应头同样过 Cache-Control: no-store 门禁——服务端在
+			// 重验证时改口禁止缓存（RFC 9111 §4.3.4：304 头字段更新存储响应，
+			// 更新后条目携带 no-store；§5.2.2.5：不得继续用于满足其它请求）。
+			// 丢弃条目并降级为无条件重发一次（至多一轮），不把旧缓存体重放。
+			if noStore {
+				invalidateETagEntry(req.etagStore, req.etagKey)
+				if attempt == 0 {
+					ifNoneMatch = "" // 降级：重发不带条件头（至多一轮，不再循环）
+					continue
+				}
+				return &StatusError{Code: code, Body: string(raw)}
+			}
 			// 304×驱逐竞态纪律（v0.100.2 教训，#31）：**回查存储**而非复用
 			// 发请求前的旧值——条目已被并发驱逐（LRU/清理）时降级为无条件
 			// 重发，绝不硬失败；条目还在则重放缓存体为 200 形响应。
@@ -121,6 +133,11 @@ func DoJSON(ctx context.Context, client *http.Client, req Request, out any, opts
 			// 会让空体条目永远走降级无条件重发、重发成功又把空体存回去，
 			// 条件请求对这类端点永不生效、限流预算每轮翻倍。
 			if _, cached, ok := req.etagStore.Get(req.etagKey); ok {
+				// RFC 9111 §4.3.4：304 带新 ETag 时同步更新存储 validator
+				// （缓存体不变），下一次请求注入新 ETag。
+				if etag != "" && etag != ifNoneMatch {
+					req.etagStore.Put(req.etagKey, etag, cached)
+				}
 				return decodeOK([]byte(cached), out)
 			}
 			if attempt == 0 {
@@ -236,6 +253,17 @@ func redactErrorURL(raw string) string {
 		out += "?***"
 	}
 	return out
+}
+
+// invalidateETagEntry 清除 key 对应的缓存条目（#964）。store 实现
+// ETagInvalidator 时走 Delete；否则以 Put(key, "", "") 承载失效语义——
+// 空 ETag 不会再触发 If-None-Match 注入，等效于条目失效。
+func invalidateETagEntry(store ETagStore, key string) {
+	if inv, ok := store.(ETagInvalidator); ok {
+		inv.Delete(key)
+		return
+	}
+	store.Put(key, "", "")
 }
 
 // cacheControlNoStore 判定 Cache-Control 头是否含 no-store 指令（#288）。
