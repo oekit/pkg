@@ -1,3 +1,9 @@
+## [v0.94.1] — 2026-12-30
+
+- httpjson 304 响应过 no-store 门禁并同步 validator；cli 输出控制字符归一覆盖 C1 与 U+2028/U+2029；webhook/sse/resumable 构造期守卫拦 typed-nil（#964 #965 #966）
+
+关联问题单：pkg#964、pkg#965、pkg#966。
+
 ## [v0.94.0] — 2026-12-28
 
 - httpjson：no-store 与 Vary 多条字段行合并、错误文本 URL query 脱敏（#946 #951 #953）；webhook/httpjson 构造期 typed-nil 守卫（#947）；tarx：Extract 资源上限 WithMaxBytes/WithMaxEntries 与 ErrExtractLimit（#948）；procx：环境构造畸形条目 fail-fast（#949）；envx：ResolveWhitelistFrom 重复键改先到先得（#950）；cli：Table/Report 输出控制字符归一（#952）；timex/cron：非正 duration panic/返回 error（#954）
