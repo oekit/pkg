@@ -68,6 +68,16 @@ type ETagStore interface {
 	Put(key, etag, body string)
 }
 
+// ETagInvalidator 是 ETagStore 的可选失效出口（#964）：服务端在 304 上带
+// Cache-Control: no-store 改口禁止缓存时，DoJSON 经本接口移除该 key 的条目
+// （RFC 9111 §4.3.4 + §5.2.2.5）。做成独立可选接口而非给 ETagStore 加方法
+// ——ETagStore 是 Stable 接口，加方法会打断既有外部实现；未实现本接口的
+// store 退回 Put(key, "", "") 失效语义（空 ETag 不再注入 If-None-Match）。
+type ETagInvalidator interface {
+	// Delete 移除 key 对应条目（不存在时无操作）。
+	Delete(key string)
+}
+
 // RequestOption 单次请求的可选行为注入（仓规禁裸 Option：多包 co-import
 // 冲突）。DoJSON/DoJSONWithRetry 以变参收下，零选项调用面与旧签名一致。
 type RequestOption func(*Request)
@@ -86,6 +96,9 @@ type RequestOption func(*Request)
 //     烧穿才发现；
 //   - 只对 GET/HEAD 生效（写方法的 304 语义不同，见包文档第 3 条）；
 //   - 304 时回查存储若已被驱逐，降级为无条件重发一次（竞态纪律第 2 条）；
+//   - 304 响应带 Cache-Control: no-store 时清除条目并降级无条件重发一次
+//     （#964；RFC 9111 §4.3.4：304 头字段更新存储响应，更新后条目携带
+//     no-store，不得继续重放）；304 带新 ETag 时同步更新存储 validator；
 //   - 来源标记（X-From-Cache 之类）刻意未做：DoJSON 的出参面只有 out 与
 //     err，调用方要区分来源可在 store 实现侧埋点。
 //
@@ -261,6 +274,18 @@ func (s *memETagStore) Get(key string) (etag, body string, ok bool) {
 	s.order.MoveToBack(e) // LRU：读命中提升
 	ent := e.Value.(*etagEntry)
 	return ent.etag, ent.body, true
+}
+
+// Delete 实现 ETagInvalidator：移除 key 对应条目（不存在则无操作）。
+func (s *memETagStore) Delete(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.m[key]
+	if !ok {
+		return
+	}
+	delete(s.m, key)
+	s.order.Remove(e)
 }
 
 func (s *memETagStore) Put(key, etag, body string) {
