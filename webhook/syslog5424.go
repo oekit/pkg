@@ -16,6 +16,8 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Facility RFC5424 PRI 的 facility 段（0–23，数值即协议值）。
@@ -97,9 +99,12 @@ const rfc5424NilValue = "-"
 //     '_'（有损替换，与 MSG 的换行净化同款取舍）——字段含空格会产出定界
 //     错位的非法帧，SIEM 按 SP 切字段后审计维度静默张冠李戴；
 //   - Timestamp 归一 UTC 毫秒精度；零值 → NILVALUE "-"；
-//   - Message 内 \r \n 替换为空格：本 sink 用「非透明分帧」（行 = 一帧，
-//     帧尾 \n 由 sink 补），MSG 内换行会撕开分帧——有损替换是有意取舍
-//     （octet-counting 分帧不在首版；要无损请用 WebhookSink 的 JSON 面）。
+//   - Message 内 Unicode Cc 全集（C0 含 \r \n / VT / FF / IS1–IS3、DEL、
+//     C1 含 NEL U+0085）与 Unicode 行分隔符 U+2028/U+2029 替换为空格：本
+//     sink 用「非透明分帧」（行 = 一帧，帧尾 \n 由 sink 补），MSG 内的任何
+//     行边界都会让按行切分的 SIEM 消费面把一帧拆成多行——有损替换是有意
+//     取舍（octet-counting 分帧不在首版；要无损请用 WebhookSink 的 JSON 面）。
+//     归一集合与 pkg#965 的输出控制字符同口径（#972）。
 func FormatRFC5424(m RFC5424Message) string {
 	if m.Facility > 23 {
 		panic(fmt.Sprintf("webhook: FormatRFC5424 的 facility %d 越界（0–23，fail-fast，仓规总则①）", m.Facility))
@@ -116,13 +121,40 @@ func FormatRFC5424(m RFC5424Message) string {
 	if msg == "" {
 		msg = rfc5424NilValue
 	} else {
-		msg = strings.ReplaceAll(msg, "\r", " ")
-		msg = strings.ReplaceAll(msg, "\n", " ")
+		msg = normalizeRFC5424Message(msg)
 	}
 	return fmt.Sprintf("<%d>1 %s %s %s %s %s %s %s",
 		pri, ts, sanitizeHeaderField(m.Hostname), sanitizeHeaderField(m.AppName),
 		sanitizeHeaderField(m.ProcID), sanitizeHeaderField(m.MsgID),
 		rfc5424NilValue, msg) // STRUCTURED-DATA 恒 NILVALUE（首版承诺）
+}
+
+// normalizeRFC5424Message 归一 MSG 行边界：Unicode Cc 类（C0 0x00–0x1F
+// 含 CR/LF/VT/FF/IS1–IS3、DEL 0x7F、C1 U+0080–U+009F 含 NEL）与 Unicode
+// 行分隔符 U+2028/U+2029 逐码点替换为空格（#972，与 pkg#965 同口径）。
+// 按 rune 扫描——字节级判定会漏掉以多字节 UTF-8 出现的 C1 与 U+2028/U+2029；
+// 非法 UTF-8 字节不属于 Cc，原样保留（不把它改成 U+FFFD）。无控制码点时
+// 原样返回（常见 JSON 载荷零分配）。
+func normalizeRFC5424Message(msg string) string {
+	var b *strings.Builder
+	for i := 0; i < len(msg); {
+		r, size := utf8.DecodeRuneInString(msg[i:])
+		if unicode.Is(unicode.Cc, r) || r == '\u2028' || r == '\u2029' {
+			if b == nil {
+				b = &strings.Builder{}
+				b.Grow(len(msg))
+				b.WriteString(msg[:i])
+			}
+			b.WriteByte(' ')
+		} else if b != nil {
+			b.WriteString(msg[i : i+size])
+		}
+		i += size
+	}
+	if b == nil {
+		return msg
+	}
+	return b.String()
 }
 
 // sanitizeHeaderField 净化 RFC5424 头部字段（HOSTNAME/APP-NAME/PROCID/MSGID，
