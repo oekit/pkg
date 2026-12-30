@@ -59,21 +59,57 @@ type Redirect struct {
 type Segment struct {
 	// Op 是结束本段的控制符：""（行尾）、";"、"&&"、"||"、"|"、"&"。
 	Op string
-	// Words 是段内普通参数（argv 语义）：**不含**重定向运算符与目标词。
-	// 把目标并回 argv 正是「git status > /etc/passwd」绕过前缀判据的根因：
-	// 规则只看 argv 前缀，重定向以普通 token 身份排在其后就整类放行了写文件。
+	// Words 是段内词文本（按出现顺序）：**不含**重定向运算符与目标词，
+	// 但**包含**前导 KEY=VAL 赋值词（见 Assigns）。它保留 Split 口径的
+	// 词序列，供 Texts() 与往返判据使用；把重定向目标并回 argv 正是
+	// 「git status > /etc/passwd」绕过前缀判据的根因（规则只看 argv 前缀，
+	// 重定向以普通 token 身份排在其后就整类放行了写文件）。
+	//
+	// 前缀规则/白名单判据应比对 CommandWords()（剥离前导赋值后的命令词
+	// 及参数），而不是 Texts()：POSIX shell 里前导 KEY=VAL 是赋值、不进
+	// argv（`FOO=1 rm -rf /tmp/x` 的 argv 是 `rm -rf /tmp/x`）。
 	Words []Word
+	// Assigns 是段内**前导**赋值词的文本（去引号后的 KEY=VAL，按出现
+	// 顺序；#978）。只含命令词之前的连续赋值词：命令词之后的 `a=b` 形态
+	// 是普通参数、留在 Words 里（`echo FOO=1` 与 `env FOO=1 rm` 的
+	// Assigns 为空）。赋值值可为空（`FOO=`）、可带引号/替换单元
+	// （`GIT_SSH_COMMAND='rm -rf /tmp/x'` 的值为去引号后的文本），动态性
+	// 看 Words 里对应词的 Dynamic 或 [Analysis.HasDynamic]。没有前导赋值
+	// 时为 nil。
+	Assigns []string
 	// Redirects 是段内重定向，按出现顺序。
 	Redirects []Redirect
 }
 
-// Texts 返回段内普通参数的文本序列（前缀判据比对、QuoteArgv 拼装用）。
+// Texts 返回段内词文本序列（按出现顺序）：含前导 KEY=VAL 赋值词，不含
+// 重定向运算符与目标词——QuoteArgv 拼装与往返判据用。前缀判据请用
+// CommandWords()（剥离前导赋值后的命令词）：seg.Texts() 等于
+// append(seg.Assigns, CommandWords() 的文本...)。
 // 对它成立的往返判据：Split(QuoteArgv(seg.Texts()...)) == seg.Texts()。
 func (s *Segment) Texts() []string {
 	out := make([]string, len(s.Words))
 	for i, w := range s.Words {
 		out[i] = w.Text
 	}
+	return out
+}
+
+// CommandWords 返回剥离前导赋值词后的命令词及其参数（[Segment.Words] 的
+// 后缀）——前缀规则/白名单判据的事实入口：#978 之前赋值词混在 argv 第 0
+// 项，`FOO=1 rm -rf /tmp/x` 的 Texts() 首词是 `FOO=1`（deny 前缀 `rm`
+// 落空）、`GIT_X=1 git status` 首词是 `GIT_X=1`（allow 前缀 `git status`
+// 落空）。返回新切片，改写它不影响段本身；仅含赋值词（无命令词）的段
+// 返回空。
+func (s *Segment) CommandWords() []Word {
+	n := len(s.Assigns)
+	if n > len(s.Words) {
+		n = len(s.Words)
+	}
+	if n == len(s.Words) {
+		return nil
+	}
+	out := make([]Word, len(s.Words)-n)
+	copy(out, s.Words[n:])
 	return out
 }
 
@@ -122,6 +158,10 @@ func (a *Analysis) HasDynamic() bool {
 //	a.Segments[0].Texts()        // ["git", "status"] —— argv 不含目标
 //	a.Segments[0].Redirects[0]   // {Op: ">", Write: true, Target: "/etc/passwd"}
 //
+//	a, _ = shellx.Analyze("FOO=1 rm -rf /tmp/x")
+//	a.Segments[0].Assigns        // ["FOO=1"] —— 前导赋值不进 argv
+//	a.Segments[0].CommandWords() // [{Text: "rm"}, {Text: "-rf"}, {Text: "/tmp/x"}]
+//
 // 口径（POSIX shell 词法，只切词、不展开、不判策略）：
 //   - Split 的引号/转义/空参数/控制符口径全部沿用；ErrUnclosedQuote、
 //     ErrTrailingEscape 语义不动；
@@ -136,24 +176,38 @@ func (a *Analysis) HasDynamic() bool {
 //     闭合不了报 ErrUnclosedSubstitution，不做尽力解析；
 //   - 替换单元的内部命令不递归分析：`echo $(a > b)` 报的是「一个动态词」，
 //     内部的 `>` 属于被替换的那段代码——要判它就对替换内容再调一次
-//     Analyze（判据自己决定递归深度）。
+//     Analyze（判据自己决定递归深度）；
+//   - 前导 KEY=VAL 赋值词单独记入 Segment.Assigns（POSIX 赋值词：NAME=VALUE
+//     且 NAME 与 `=` 未经引号/转义；`FOO+=1`、引号内的 NAME 不算——与 bash
+//     同口径）；Words/Texts() 仍按词序列原样包含赋值词（往返判据不变），
+//     CommandWords() 剥离前导赋值只返回命令词及参数——前缀规则/白名单判据
+//     必须比对它：`FOO=1 rm -rf /tmp/x` 的首词是 `rm`，`GIT_X=1 git status`
+//     是 `[git status]`。命令词之后的 `a=b` 是普通参数，不是赋值。
 //
 // 与 Split 的分工：Split 是 Quote/QuoteArgv 的逆运算（纯拆词，`>` 是普通
 // 词字符）；Analyze 是给判据的事实面（`>` 是运算符）——两者对 `a>b` 的
 // 切分不同是刻意的，往返判据只约束 Split。边界（如实声明）：不处理
 // here-doc 正文（多行正文按普通词处理，判多行命令请按行切开）、不处理
-// `$'...'` ANSI-C 引用（按字面 `$` 处理）、不展开 `~` 与 glob。
+// `$'...'` ANSI-C 引用（按字面 `$` 处理）、不展开 `~` 与 glob；赋值词
+// 只按词法判定、不展开赋值值、不判断命令词是否存在（`FOO=1` 仅赋值段的
+// CommandWords() 为空）。
 func Analyze(s string) (*Analysis, error) {
 	a := &analyzer{s: s}
 	res := &Analysis{}
 	var seg Segment
 	segTouched := false // 当前段有词/重定向
+	assigning := true   // 当前段仍在扫前导赋值词（见 Segment.Assigns，#978）
 	var pending *wordScan
 
 	flush := func() {
 		// started=false 的「词」（如仅由 \+换行的行拼接构成）不落位——
 		// 空词只在显式引号（'' / ""）时保留，与 Split 的空参数口径一致。
 		if pending != nil && pending.started {
+			if assigning && pending.assign {
+				seg.Assigns = append(seg.Assigns, pending.Text)
+			} else {
+				assigning = false
+			}
 			seg.Words = append(seg.Words, pending.Word)
 		}
 		pending = nil
@@ -164,6 +218,7 @@ func Analyze(s string) (*Analysis, error) {
 		res.Segments = append(res.Segments, seg)
 		seg = Segment{}
 		segTouched = false
+		assigning = true
 	}
 
 	for a.i < len(a.s) {
@@ -332,11 +387,13 @@ func (a *analyzer) controlPair(c byte) string {
 }
 
 // wordScan 是 scanWord 的产出：词文本/动态标记/是否全是裸数字（fd 候选）
-// 以及 started（确实扫到了词——空引号 `”` 也是词，但词首就是结束符不是）。
+// 以及 started（确实扫到了词——空引号 `”` 也是词，但词首就是结束符不是）
+// 与 assign（NAME=VALUE 前导赋值词形态：NAME 与 `=` 未经引号/转义，#978）。
 type wordScan struct {
 	Word
 	digits  bool
 	started bool
+	assign  bool
 }
 
 // analyzer 是 Analyze 的扫描器：s 是命令行原文，i 是当前扫描位置。
@@ -352,6 +409,15 @@ type analyzer struct {
 func (a *analyzer) scanWord() (res wordScan, err error) {
 	res.digits = true
 	var sb strings.Builder
+	// assignState：0 仍在扫 NAME（尚未见 `=`、字符为合法 NAME 字符）、
+	// 1 已见未引号转义的 `=`（其后值任意形态均不影响赋值词资格）、
+	// 2 不是赋值词（NAME 为空/首字符非法/含引号、转义或替换单元）。
+	assignState := 0
+	defer func() {
+		if err == nil && assignState == 1 {
+			res.assign = true
+		}
+	}()
 	for a.i < len(a.s) {
 		c := a.s[a.i]
 		switch c {
@@ -368,6 +434,9 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 				res.Dynamic = true
 				res.digits = false
 				res.started = true
+				if assignState == 0 {
+					assignState = 2
+				}
 				continue
 			}
 			res.Text = sb.String()
@@ -383,6 +452,9 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 			a.i += j + 1
 			res.digits = false
 			res.started = true
+			if assignState == 0 {
+				assignState = 2
+			}
 		case '"':
 			a.i++
 			if err := a.scanDoubleQuote(&sb, &res.Dynamic); err != nil {
@@ -390,6 +462,9 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 			}
 			res.digits = false
 			res.started = true
+			if assignState == 0 {
+				assignState = 2
+			}
 		case '\\':
 			// 裸反斜杠：转义任意下一字符；\+换行是行拼接（整体消失）
 			if a.i+1 >= len(a.s) {
@@ -399,6 +474,9 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 				sb.WriteByte(a.s[a.i+1])
 				res.started = true
 				res.digits = false
+				if assignState == 0 {
+					assignState = 2
+				}
 			}
 			a.i += 2
 		case '`':
@@ -410,6 +488,9 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 			res.Dynamic = true
 			res.digits = false
 			res.started = true
+			if assignState == 0 {
+				assignState = 2
+			}
 		case '$':
 			next := byte(0)
 			if a.i+1 < len(a.s) {
@@ -448,7 +529,29 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 				res.digits = false
 				res.started = true
 			}
+			if assignState == 0 {
+				assignState = 2
+			}
 		default:
+			if assignState == 0 {
+				switch {
+				case c == '=':
+					// NAME 必须非空：`=1` 不是赋值词。
+					if sb.Len() == 0 {
+						assignState = 2
+					} else {
+						assignState = 1
+					}
+				case sb.Len() == 0:
+					if !isNameStart(c) {
+						assignState = 2
+					}
+				default:
+					if !isNameCont(c) {
+						assignState = 2
+					}
+				}
+			}
 			sb.WriteByte(c)
 			a.i++
 			res.started = true
@@ -523,6 +626,16 @@ func (a *analyzer) scanDoubleQuote(sb *strings.Builder, dynamic *bool) error {
 		}
 	}
 	return ErrUnclosedQuote
+}
+
+// isNameStart 判 c 是否可作 POSIX 变量名（赋值词 NAME）的首字符。
+func isNameStart(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// isNameCont 判 c 是否可作 POSIX 变量名（赋值词 NAME）首字符之后的字符。
+func isNameCont(c byte) bool {
+	return isNameStart(c) || (c >= '0' && c <= '9')
 }
 
 // isDollarTrigger 判 `$` 后面的字符是否构成变量/参数替换触发。
