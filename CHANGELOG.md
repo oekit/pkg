@@ -1,3 +1,9 @@
+## [v0.94.3] — 2026-12-30
+
+- shellx Analyze 前导 KEY=VAL 赋值归入 Assigns/CommandWords（#978）
+
+关联问题单：pkg#978。
+
 ## [v0.94.2] — 2026-12-30
 
 - webhook FormatRFC5424 MSG 行分隔归一覆盖 Cc 全集与 U+2028/U+2029；sse/encoding/resumable 入口 nil 守卫拦截 typed-nil（#972 #973）
