@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"hash"
 	"io"
+
+	"github.com/oekit/pkg/internal/nilcheck"
 )
 
 // ===== 增量哈希读面（#740）=====
@@ -34,13 +36,14 @@ type HashingReader struct {
 // NewHashingReader 建立「边读边算」的读面包装：r 为底层读源，
 // h 为摘要算法（通常 crypto/sha256.New()）。
 //
-// h 为 nil ⇒ 构造期 panic（fail-fast，仓规总则①）——nil 哈希器会让
-// 每次 Read 都崩在一个与调用点无关的位置。
+// r 或 h 为 nil（含 typed-nil，如 (*bytes.Reader)(nil)，#973）⇒ 构造期
+// panic（fail-fast，仓规总则①）——nil 读源/哈希器会让每次 Read 都崩在
+// 一个与调用点无关的位置。
 func NewHashingReader(r io.Reader, h hash.Hash) *HashingReader {
-	if r == nil {
+	if nilcheck.IsNilInterface(r) {
 		panic("encoding: NewHashingReader 的 r 不能为 nil（fail-fast，仓规总则①）")
 	}
-	if h == nil {
+	if nilcheck.IsNilInterface(h) {
 		panic("encoding: NewHashingReader 的 h 不能为 nil（fail-fast，仓规总则①）")
 	}
 	return &HashingReader{r: r, h: h}

@@ -309,9 +309,11 @@ func (m *Manager) Init(ctx context.Context, req InitReq, dedup DedupResolver) (*
 //   - maxChunk 是调用方防线（客户端声称的分片大小不可信时的护栏）：
 //     低于本片应有长度直接报 [ErrChunkTooLarge]，读取上限取会话数学；
 //   - 写后存活确认：Put 之后 Stat 复核字节数才登记进度——「写了」不等于
-//     「写住了」，断点对账把「登记了但字节丢了」的分片算进 missing。
+//     「写住了」，断点对账把「登记了但字节丢了」的分片算进 missing；
+//   - r 为 nil（含 typed-nil，如 (*bytes.Reader)(nil)，#973）报
+//     "resumable: PutChunk: nil reader"（不得放行到分片写面再 panic）。
 func (m *Manager) PutChunk(ctx context.Context, id string, idx int, r io.Reader, maxChunk int64) error {
-	if r == nil {
+	if nilcheck.IsNilInterface(r) {
 		return errors.New("resumable: PutChunk: nil reader")
 	}
 	sess, err := m.sessions.Get(ctx, id)
