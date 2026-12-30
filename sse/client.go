@@ -7,6 +7,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/oekit/pkg/internal/nilcheck"
 )
 
 // Frame 是客户端侧解析出的一帧 SSE 消息——应答器侧 [Event] 的消费侧对偶。
@@ -113,16 +115,17 @@ func WithMaxLineBytes(n int) FrameReaderOption {
 }
 
 // NewFrameReader 建立帧读取器（单行上限为 [DefaultMaxLineBytes]）。
-// r 为 nil 时 panic（构造期 fail-fast，仓规总则①——与 [ReplaySince] 的
-// nil replay 同口径）。
+// r 为 nil（含 typed-nil，如 (*bytes.Reader)(nil)，#973）时 panic（构造期
+// fail-fast，仓规总则①——与 [ReplaySince] 的 nil replay 同口径）。
 func NewFrameReader(r io.Reader) *FrameReader {
 	return NewFrameReaderWithOptions(r)
 }
 
 // NewFrameReaderWithOptions 建立帧读取器并应用选项（如 [WithMaxLineBytes]
-// 上调单行上限，#833）。r 为 nil 时 panic（构造期 fail-fast）。
+// 上调单行上限，#833）。r 为 nil（含 typed-nil，#973）时 panic（构造期
+// fail-fast）。
 func NewFrameReaderWithOptions(r io.Reader, opts ...FrameReaderOption) *FrameReader {
-	if r == nil {
+	if nilcheck.IsNilInterface(r) {
 		panic("sse: NewFrameReader 缺 io.Reader（fail-fast，仓规总则①）")
 	}
 	fr := &FrameReader{src: bufio.NewReader(r), maxLine: DefaultMaxLineBytes}
@@ -142,7 +145,7 @@ func NewFrameReaderWithOptions(r io.Reader, opts ...FrameReaderOption) *FrameRea
 //
 // 语义与 [FrameReader.ReadFrame] 完全一致。
 func ParseFrame(r io.Reader) (Frame, error) {
-	if r == nil {
+	if nilcheck.IsNilInterface(r) {
 		panic("sse: ParseFrame 缺 io.Reader（fail-fast，仓规总则①）")
 	}
 	// 流开头的 UTF-8 BOM 按 WHATWG SSE 规范剥离（#866）：不剥则首行字段名
