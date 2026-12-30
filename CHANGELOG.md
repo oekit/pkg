@@ -1,3 +1,9 @@
+## [v0.94.2] — 2026-12-30
+
+- webhook FormatRFC5424 MSG 行分隔归一覆盖 Cc 全集与 U+2028/U+2029；sse/encoding/resumable 入口 nil 守卫拦截 typed-nil（#972 #973）
+
+关联问题单：pkg#972、pkg#973。
+
 ## [v0.94.1] — 2026-12-30
 
 - httpjson 304 响应过 no-store 门禁并同步 validator；cli 输出控制字符归一覆盖 C1 与 U+2028/U+2029；webhook/sse/resumable 构造期守卫拦 typed-nil（#964 #965 #966）
