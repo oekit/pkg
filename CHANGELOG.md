@@ -1,3 +1,11 @@
+## [v0.94.4] — 2026-12-31
+
+- timex/boundary：DST 回拨歧义小时按当前偏移重建小时起点（#983）
+- shellx/analyze：识别 NAME+=VALUE 前导赋值，闭合 deny 前缀绕过（#984）
+- pagination：WalkEach yield 改用深拷贝快照（#985）
+
+关联问题单：pkg#983、pkg#984、pkg#985。
+
 ## [v0.94.3] — 2026-12-30
 
 - shellx Analyze 前导 KEY=VAL 赋值归入 Assigns/CommandWords（#978）
