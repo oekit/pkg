@@ -177,12 +177,14 @@ func (a *Analysis) HasDynamic() bool {
 //   - 替换单元的内部命令不递归分析：`echo $(a > b)` 报的是「一个动态词」，
 //     内部的 `>` 属于被替换的那段代码——要判它就对替换内容再调一次
 //     Analyze（判据自己决定递归深度）；
-//   - 前导 KEY=VAL 赋值词单独记入 Segment.Assigns（POSIX 赋值词：NAME=VALUE
-//     且 NAME 与 `=` 未经引号/转义；`FOO+=1`、引号内的 NAME 不算——与 bash
-//     同口径）；Words/Texts() 仍按词序列原样包含赋值词（往返判据不变），
-//     CommandWords() 剥离前导赋值只返回命令词及参数——前缀规则/白名单判据
-//     必须比对它：`FOO=1 rm -rf /tmp/x` 的首词是 `rm`，`GIT_X=1 git status`
-//     是 `[git status]`。命令词之后的 `a=b` 是普通参数，不是赋值。
+//   - 前导 KEY=VAL / KEY+=VAL 赋值词单独记入 Segment.Assigns（POSIX 赋值词
+//     加 bash 追加赋值：NAME=VALUE 或 NAME+=VALUE，且 NAME 与 =/+= 未经
+//     引号/转义；`FOO++=1`、`FOO += 1`、引号内的 NAME 不算——与 bash
+//     同口径，#984 补齐 `NAME+=VALUE`）；Words/Texts() 仍按词序列原样包含
+//     赋值词（往返判据不变），CommandWords() 剥离前导赋值只返回命令词及
+//     参数——前缀规则/白名单判据必须比对它：`FOO=1 rm -rf /tmp/x` /
+//     `FOO+=1 rm -rf /tmp/x` 的首词都是 `rm`，`GIT_X=1 git status` 是
+//     `[git status]`。命令词之后的 `a=b` / `a+=b` 是普通参数，不是赋值。
 //
 // 与 Split 的分工：Split 是 Quote/QuoteArgv 的逆运算（纯拆词，`>` 是普通
 // 词字符）；Analyze 是给判据的事实面（`>` 是运算符）——两者对 `a>b` 的
@@ -409,8 +411,8 @@ type analyzer struct {
 func (a *analyzer) scanWord() (res wordScan, err error) {
 	res.digits = true
 	var sb strings.Builder
-	// assignState：0 仍在扫 NAME（尚未见 `=`、字符为合法 NAME 字符）、
-	// 1 已见未引号转义的 `=`（其后值任意形态均不影响赋值词资格）、
+	// assignState：0 仍在扫 NAME（尚未见 `=` 或 `+=`、字符为合法 NAME 字符）、
+	// 1 已见未引号转义的 `=` / `+=`（其后值任意形态均不影响赋值词资格）、
 	// 2 不是赋值词（NAME 为空/首字符非法/含引号、转义或替换单元）。
 	assignState := 0
 	defer func() {
@@ -542,6 +544,12 @@ func (a *analyzer) scanWord() (res wordScan, err error) {
 					} else {
 						assignState = 1
 					}
+				case c == '+' && sb.Len() > 0 && a.i+1 < len(a.s) && a.s[a.i+1] == '=':
+					// bash 追加赋值 NAME+=VALUE（#984）：`+` 与下一个 `=` 构成
+					// 赋值运算符，不是名字字符；NAME 已经过合法名字字符校验
+					// （sb.Len()>0 且仍在 state 0）。下一轮 `=` 在 state 1 下
+					// 原样并入值前缀。
+					assignState = 1
 				case sb.Len() == 0:
 					if !isNameStart(c) {
 						assignState = 2

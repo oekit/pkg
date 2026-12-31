@@ -220,3 +220,112 @@ func TestBoundaries_DSTFallBack_HalfHourShift(t *testing.T) {
 		}
 	}
 }
+
+// TestBoundaries_DSTFallBack_OccurrenceInvariants 回归 pkg#983：回拨日
+// 「重复墙钟小时」的**首发**与**次发**两个 occurrence 都必须满足三条
+// 不变量：
+//
+//	BeginningOfX(t) <= t <= EndOfX(t)
+//	BeginningOfX(t) 与 t 落在同一个墙钟周期内
+//	EndOfX(t) < BeginningOfX(下一周期)
+//
+// 覆盖整小时回拨（New_York/London/Sydney）、45 分钟位移（Chatham）与
+// 30 分钟位移（Lord_Howe）。缺陷成因：wallHourStart 依赖「Go time.Date
+// 对歧义墙钟一律解析到较早那次」的方向前提——go1.27 实测解析到较晚那次
+// ⇒ 重复小时修正分支永不触发，首发小时的 BeginningOfHour/BeginningOfMinute
+// 落到未来、EndOfHour 跨到另一 occurrence。
+func TestBoundaries_DSTFallBack_OccurrenceInvariants(t *testing.T) {
+	zones := []struct {
+		name string
+		y    int
+		m    time.Month
+		d    int
+	}{
+		{"America/New_York", 2026, time.November, 1},
+		{"Europe/London", 2026, time.October, 25},
+		{"Australia/Sydney", 2026, time.April, 5},
+		{"Pacific/Chatham", 2026, time.April, 5},
+		{"Australia/Lord_Howe", 2026, time.April, 5},
+	}
+	for _, z := range zones {
+		t.Run(z.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(z.name)
+			if err != nil {
+				t.Skipf("缺少 tzdata（%s）：%v", z.name, err)
+			}
+			start := time.Date(z.y, z.m, z.d, 0, 0, 0, 0, loc)
+			for i := 0; i < 4*60; i++ { // 覆盖回拨窗口前后，逐分钟扫
+				at := start.Add(time.Duration(i) * time.Minute).In(loc)
+				bh, eh := BeginningOfHour(at), EndOfHour(at)
+				if bh.After(at) {
+					t.Fatalf("BeginningOfHour(%v) = %v 晚于输入", at, bh)
+				}
+				if eh.Before(at) {
+					t.Fatalf("EndOfHour(%v) = %v 早于输入", at, eh)
+				}
+				by, bm, bd := bh.Date()
+				ay, am, ad := at.Date()
+				if by != ay || bm != am || bd != ad || bh.Hour() != at.Hour() {
+					t.Fatalf("BeginningOfHour(%v) = %v 不在同一墙钟小时", at, bh)
+				}
+				if next := BeginningOfHour(eh.Add(time.Nanosecond)); !eh.Before(next) {
+					t.Fatalf("EndOfHour(%v) = %v 未早于下一小时起点 %v", at, eh, next)
+				}
+				bmn, emn := BeginningOfMinute(at), EndOfMinute(at)
+				if bmn.After(at) || emn.Before(at) {
+					t.Fatalf("分钟边界越界：begin=%v at=%v end=%v", bmn, at, emn)
+				}
+				if bmn.Hour() != at.Hour() || bmn.Minute() != at.Minute() || bmn.Day() != at.Day() {
+					t.Fatalf("BeginningOfMinute(%v) = %v 不在同一墙钟分钟", at, bmn)
+				}
+				if next := BeginningOfMinute(emn.Add(time.Nanosecond)); !emn.Before(next) {
+					t.Fatalf("EndOfMinute(%v) = %v 未早于下一分钟起点 %v", at, emn, next)
+				}
+			}
+		})
+	}
+}
+
+// TestBoundaries_DSTFallBack_FirstOccurrenceValues 钉住 Sydney 回拨日
+// （2026-04-05 03:00 AEDT → 02:00 AEST）首发/次发两个 occurrence 的精确
+// 边界值（pkg#983 探针复现场景）。
+func TestBoundaries_DSTFallBack_FirstOccurrenceValues(t *testing.T) {
+	syd, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Skipf("缺少 tzdata（Australia/Sydney）：%v", err)
+	}
+	for _, tc := range []struct {
+		name                       string
+		utc                        time.Time
+		wantHourStart, wantHourEnd time.Time
+		wantMinuteStart            time.Time
+	}{
+		{
+			name:            "首发小时（+1100 AEDT）",
+			utc:             time.Date(2026, 4, 4, 15, 15, 0, 0, time.UTC),
+			wantHourStart:   time.Date(2026, 4, 4, 15, 0, 0, 0, time.UTC),
+			wantHourEnd:     time.Date(2026, 4, 4, 15, 59, 59, 999999999, time.UTC),
+			wantMinuteStart: time.Date(2026, 4, 4, 15, 15, 0, 0, time.UTC),
+		},
+		{
+			name:            "次发小时（+1000 AEST）",
+			utc:             time.Date(2026, 4, 4, 16, 15, 0, 0, time.UTC),
+			wantHourStart:   time.Date(2026, 4, 4, 16, 0, 0, 0, time.UTC),
+			wantHourEnd:     time.Date(2026, 4, 4, 16, 59, 59, 999999999, time.UTC),
+			wantMinuteStart: time.Date(2026, 4, 4, 16, 15, 0, 0, time.UTC),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := tc.utc.In(syd)
+			if got, want := BeginningOfHour(at), tc.wantHourStart.In(syd); !got.Equal(want) {
+				t.Errorf("BeginningOfHour(%v) = %v, want %v", at, got, want)
+			}
+			if got, want := EndOfHour(at), tc.wantHourEnd.In(syd); !got.Equal(want) {
+				t.Errorf("EndOfHour(%v) = %v, want %v", at, got, want)
+			}
+			if got, want := BeginningOfMinute(at), tc.wantMinuteStart.In(syd); !got.Equal(want) {
+				t.Errorf("BeginningOfMinute(%v) = %v, want %v", at, got, want)
+			}
+		})
+	}
+}
