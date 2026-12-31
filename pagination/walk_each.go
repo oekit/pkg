@@ -60,6 +60,9 @@ var ErrNilYielder = pkgerrors.New("pagination: yield 不能为 nil")
 //     短页/无进展时返回 ErrBudgetExceeded。budget <= 0 套用 [MaxWalkPages]
 //     默认上限（10000，与 Walk 同口径的硬防呆）——零值/漏配不再等于
 //     「无预算」，上游忽略 page 恒返整页时不会永久空转；
+//   - **快照隔离**（#985）：与 Walk 同口径，yield 拿到的是 pageSnapshot
+//     深拷贝条目而非 fetch 原切片——fetch 复用底层池化缓冲（原地覆写）时，
+//     消费方留存的条目不会被下一页覆写；
 //   - yield 返回 false 提前终止，返回 nil（主动终止不是错误）；
 //   - fetch 返回错误中止行走，错误带页码上下文包装（errors.Is 链路保持）；
 //   - 不做并发预取（同 Walk——上游 API 多数按页序有 token/游标依赖）。
@@ -116,8 +119,11 @@ func WalkEachWithOptions[T any](ctx context.Context, budget int, fetch func(ctx 
 		maxPages:     budget,
 		fetch:        fetch,
 		onNoProgress: opts.OnNoProgress,
-		visit: func(_ int, items, _ []T) bool {
-			for _, item := range items {
+		visit: func(_ int, _, snap []T) bool {
+			// 快照（#985）：与 Walk 的 #285/#318 同口径——流出的是 pageSnapshot
+			// 深拷贝条目而非 fetch 原切片，池化 fetch 原地覆写不会改到 yield
+			// 已交给调用方留存的条目。
+			for _, item := range snap {
 				if !yield(item) {
 					return true // 调用方主动终止
 				}

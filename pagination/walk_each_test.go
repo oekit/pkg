@@ -184,6 +184,49 @@ func TestWalkEach_BadInput(t *testing.T) {
 	}
 }
 
+// TestWalkEach_YieldReceivesSnapshot 回归 pkg#985：fetch 复用池化缓冲
+// 原地覆写时，yield 拿到的必须是深拷贝快照，不能被下一页 fetch 覆写
+// （与 Walk 的 #285/#318 快照口径一致）。此前 visit 丢弃 snap 参数，
+// 直接迭代 fetch 原切片，消费方留存的条目全部变成末页内容。
+func TestWalkEach_YieldReceivesSnapshot(t *testing.T) {
+	type row struct {
+		ID   int
+		Name string
+	}
+	slots := make([]row, 2)
+	next := 1
+	fetch := func(_ context.Context, page int) ([]*row, error) {
+		if page > 2 {
+			return nil, nil
+		}
+		out := make([]*row, len(slots))
+		for i := range slots {
+			slots[i] = row{ID: next, Name: fmt.Sprintf("r%d", next)}
+			out[i] = &slots[i]
+			next++
+		}
+		return out, nil
+	}
+	var got []*row
+	err := WalkEach(context.Background(), 10, fetch, func(r *row) bool {
+		got = append(got, r) // 流式消费方留存条目
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("应流出 4 条, got %d", len(got))
+	}
+	for i, r := range got {
+		want := i + 1
+		if r.ID != want || r.Name != fmt.Sprintf("r%d", want) {
+			t.Errorf("第 %d 个 yield 条目被后续页覆写：got {ID:%d Name:%s} want {ID:%d Name:r%d}",
+				i, r.ID, r.Name, want, want)
+		}
+	}
+}
+
 // 页序保持：条目严格按页序流出。
 func TestWalkEach_OrderPreserved(t *testing.T) {
 	var got []string
