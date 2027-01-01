@@ -63,6 +63,7 @@
 | `resumable` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `envx` | Experimental | v0.87.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `internal/logkv` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
+| `internal/nilcheck` | Experimental | v0.94.0 | internal 包，编译期禁止模块外 import，外部不可 import |
 | `internal/singleflight` | Experimental | v0.61.0 | internal 包，编译期禁止模块外 import，外部不可 import |
 | `besteffort` | Experimental | v0.68.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
 | `cache/cachetest` | Experimental | v0.61.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
@@ -72,6 +73,7 @@
 | `kv` | Experimental | v0.87.0 | 后端中立 KV 门面（本地/Redis 双后端 + kvtest 契约套件），零生产下游，不承诺兼容 |
 | `kv/kvtest` | Experimental | v0.85.0 | kv.Store 契约测试套件（cachetest 同形态），不承诺兼容 |
 | `distlock/locallock` | Experimental | v0.84.0 | Experimental：不承诺兼容，升级风险自负（逐包理由看 api-lifecycle.yaml） |
+| `redact` | Experimental | v0.95.0 | 凭证脱敏原语（全量打码为 `***REDACTED***`，不保留任何字符），新落地零消费方，不承诺兼容 |
 
 ## 为什么要机器可判
 

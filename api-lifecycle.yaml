@@ -271,6 +271,10 @@ packages:
     level: Experimental
     since: v0.85.0
     reason: kv.Store 契约测试套件（cachetest 同形态：Run 参数化后端工厂，场景=Basics/TTL/Hash/WrongType 全链），redisx/kv 的 Redis 后端在其仓内跑同一套件钉语义对齐。测试基建包，外部不可当生产依赖（_test 语义之外仅测试仓引用）⇒ Experimental，since 记 v0.85.0。
+  - pkg: redact
+    level: Experimental
+    since: v0.95.0
+    reason: 请求体与日志字段的凭证脱敏原语（#989 新落地）：对凭证一律全量打码为 Masked（***REDACTED***）、不保留任何字符——与 stringx.Masker（保留首尾 ≤4 字符的定位口径）和 pii（可定位打码）目标不同，凭证要不可复原故不能复用同一原语。收编背景是 6 个服务仓各存一份 sanitizeBody 且已实测到一次真实泄漏（engine 27f9c52），但各仓尚未切换为本包 import ⇒ 实测消费方 0 个仓。新落地、消费方为零且 API 面未经第二轮消费方打磨——按「消费方为零且无承诺的包一律 Experimental」纪律定级，since 记首次落地发布版 v0.95.0。
 
 # ── symbol 级退役登记（2026-11-28 治理审计）──
 # 与 packages 段的分工：packages 给包定级（level 必填）；symbols 段只登记
