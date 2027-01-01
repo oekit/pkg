@@ -1,3 +1,8 @@
+## [v0.95.0] — 2027-01-01
+
+- 新增 redact 子包（Experimental）：请求体与日志字段敏感信息脱敏原语——凭证一律全量打码 `***REDACTED***` 不留定位线索（刻意区别于 stringx.Masker / pii 的「保留首尾 ≤4 字符」定位口径；收编 6 个服务仓各存一份的 sanitizeBody 漂移口径，实测过真实凭证泄漏）；IsSensitiveKey 子串键判定（refresh_token / x-api-key 等派生键一并命中）、Map 递归脱敏、RawText / Body 非 JSON 请求体兜底、Truncate、Fingerprint（sha256 可对账不可复原）（#989）
+- cli 子包新增 Dispatch 默认命令分发与 ParseFlagsWithHelp——args[0] 非子命令时前置 Default 命令（`tool -env dev` ≡ `tool <default> -env dev`）（#989）；api-lifecycle 登记 redact 包、api-compat 承诺表补 internal/nilcheck 行（#990）
+
 ## [v0.94.4] — 2026-12-31
 
 - timex/boundary：DST 回拨歧义小时按当前偏移重建小时起点（#983）
