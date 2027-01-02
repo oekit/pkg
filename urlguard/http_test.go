@@ -17,7 +17,11 @@ func TestClientBlocksRedirectToMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Client(g, 3*time.Second).Get(srv.URL); err == nil {
+	resp, err := Client(g, 3*time.Second).Get(srv.URL)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err == nil {
 		t.Fatal("redirect to metadata endpoint must be rejected")
 	}
 }
