@@ -26,6 +26,10 @@ type replacerNode struct {
 // 且同一起点恒取最长匹配。
 type Replacer struct {
 	root *replacerNode
+	// ascii 是 root 的 ASCII 首字符直查表：无命中文本占绝大多数，逐 rune
+	// DecodeRuneInString + map[rune] 查找是热路径大头；ASCII 字节 < 0x80
+	// 直接数组索引（免解码、免哈希），非 ASCII/后续层不查此表。
+	ascii [utf8.RuneSelf]*replacerNode
 }
 
 // NewReplacer 创建多模式替换器：patterns[i] 命中的子串替换为 repls[i]。
@@ -59,7 +63,13 @@ func NewReplacer(patterns, repls []string) (*Replacer, error) {
 		//nolint:gosec // G602 误报：等长性已在函数入口校验（len(patterns) != len(repls) 即返回）
 		node.repl = repls[i]
 	}
-	return &Replacer{root: root}, nil
+	r := &Replacer{root: root}
+	for rn, child := range root.children {
+		if rn < utf8.RuneSelf {
+			r.ascii[rn] = child
+		}
+	}
+	return r, nil
 }
 
 // NewMask 创建遮罩替换器：把 words 中每个词替换为等 rune 数的 mask 串。
@@ -91,12 +101,21 @@ func (r *Replacer) Replace(text string) string {
 		lastEnd, lastRepl := -1, ""
 		firstSize := 0
 		for j := i; j < len(text); {
-			rn, size := utf8.DecodeRuneInString(text[j:])
+			var size int
+			var next *replacerNode
+			if j == i && text[j] < utf8.RuneSelf {
+				// 根层 ASCII 直查（node == r.root）：免 DecodeRune + map 哈希
+				size = 1
+				next = r.ascii[text[j]]
+			} else {
+				var rn rune
+				rn, size = utf8.DecodeRuneInString(text[j:])
+				next = node.children[rn]
+			}
 			if j == i {
 				firstSize = size
 			}
-			next, ok := node.children[rn]
-			if !ok {
+			if next == nil {
 				break
 			}
 			node = next
