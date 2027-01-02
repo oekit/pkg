@@ -15,11 +15,15 @@
 package redact
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"regexp"
 	"strings"
+
+	"github.com/oekit/pkg/stringx"
 )
 
 // Masked 是凭证类字段的替换值：全量替换，不保留前缀/后缀。
@@ -37,9 +41,11 @@ var sensitiveKeys = []string{
 	"signature",
 }
 
-// rawSecretRe 兜底非 JSON 请求体（表单 / 查询串）里的敏感键值对。
-var rawSecretRe = regexp.MustCompile(
-	`(?i)(password|passwd|pwd|token|secret|api_key|api_token|access_key|private_key|credential|signature)=([^&\s]+)`)
+// rawKVRe 匹配非 JSON 文本（表单 / 查询串 / 日志行）里的 key=value 对。
+// 是否是敏感键统一交 IsSensitiveKey 判定——与 JSON 路径共用同一份 sensitiveKeys
+// 词表，不再另维护一套正则词表（pkg#1005：两套口径漂移会让 authorization /
+// cookie / session / apikey / x-api-key 换 Content-Type 即绕过）。
+var rawKVRe = regexp.MustCompile(`([A-Za-z0-9_.\-]+)=([^&\s]+)`)
 
 // normalizeKey 把键名归一为小写并折叠分隔符：x-api-key / X_API_KEY /
 // x.api.key 都必须命中 api_key 这一类。原实现只做小写化，`x-api-key`
@@ -98,8 +104,48 @@ func sanitizeValue(v interface{}) interface{} {
 }
 
 // RawText 兜底脱敏非 JSON 文本（表单 / 查询串）里的敏感键值对。
+// 键词表与 IsSensitiveKey 同源（含分隔符归一：x-api-key / api.k ey 等）；
+// 值以空白续段的形态（authorization=Bearer eyJ...）会整段遮掉，不残留后半截。
 func RawText(s string) string {
-	return rawSecretRe.ReplaceAllString(s, "$1="+Masked)
+	matches := rawKVRe.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start < last {
+			continue // 已落在上一个敏感值的续段里
+		}
+		key := s[m[2]:m[3]]
+		if !IsSensitiveKey(key) {
+			continue
+		}
+		// 值可能含空白分隔的续段（authorization=Bearer eyJ...）：向后吸收
+		// 直到遇到 & / 换行 / 串尾，或下一个 key=value 形态（含 '=' 的 token）为止。
+		for end < len(s) && (s[end] == ' ' || s[end] == '\t') {
+			j := end
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			k := j
+			for k < len(s) && s[k] != ' ' && s[k] != '\t' && s[k] != '&' && s[k] != '\n' && s[k] != '\r' {
+				k++
+			}
+			if k == j || strings.Contains(s[j:k], "=") {
+				break
+			}
+			end = k
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(key)
+		b.WriteString("=")
+		b.WriteString(Masked)
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // authPathExtraKeys 授权路径下的额外敏感键：code 太通用（业务里遍地都是），
@@ -107,30 +153,52 @@ func RawText(s string) string {
 var authPathExtraKeys = []string{"code", "refresh_token"}
 
 // Body 脱敏请求体并按 maxSize 截断。path 用于判定路径限定的额外敏感键。
-// 语义与收敛前的 6 份 sanitizeBody 逐字等价，差别只在单源实现。
+// 顶层对象与顶层数组（批量接口常见）都走 JSON 路径递归脱敏；解码用
+// json.Number 保留数字原文，避免 float64 往返丢精度。只有真正的非 JSON
+// （或顶层标量）才落 RawText 兜底（pkg#1003：顶层数组此前被挡在 JSON 分支外
+// 直接落 RawText，而 RawText 只认 key=value，凭证原样透出）。
 func Body(body []byte, maxSize int, path string) string {
-	var m map[string]interface{}
-	if err := json.Unmarshal(body, &m); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var v interface{}
+	if err := dec.Decode(&v); err != nil {
+		return Truncate(RawText(string(body)), maxSize)
+	}
+	// 解码后必须正好到输入末尾：`{"a":1} trailing` 不算合法 JSON，走兜底。
+	if _, err := dec.Token(); err != io.EOF {
 		return Truncate(RawText(string(body)), maxSize)
 	}
 	var extra []string
 	if strings.HasPrefix(path, "/api/v1/auth/") {
 		extra = authPathExtraKeys
 	}
-	Map(m, extra...)
-	out, err := json.Marshal(m)
+	switch t := v.(type) {
+	case map[string]interface{}:
+		Map(t, extra...)
+	case []interface{}:
+		// 顶层数组逐元素递归脱敏；path 限定的顶层额外键只对对象形态有意义。
+		sanitizeValue(t)
+	default:
+		// 顶层标量（字符串 / 数字 / 布尔 / null）没有键值结构可脱敏。
+		return Truncate(RawText(string(body)), maxSize)
+	}
+	out, err := json.Marshal(v)
 	if err != nil {
 		return "{}"
 	}
 	return Truncate(string(out), maxSize)
 }
 
-// Truncate 按字节截断（附省略号）；maxLen <= 0 表示不截断。
+// Truncate 按字节预算截断 s，发生时追加 "..."；maxLen <= 0 表示不截断。
+// maxLen 是**原文预算**（不含省略号，故输出最长 maxLen+3 字节）；切点落在
+// 多字节字符中间时按 rune 边界回退（经 stringx.TruncBytes），返回值恒为
+// 合法 UTF-8（pkg#1004：此前按字节硬切会把中文/emoji 腰斩成非法 UTF-8）。
 func Truncate(s string, maxLen int) string {
 	if maxLen <= 0 || len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	cut, _ := stringx.TruncBytes(s, maxLen)
+	return cut + "..."
 }
 
 // Fingerprint 返回凭证头的不可逆短指纹（8 hex），用于「记住是谁来访」
