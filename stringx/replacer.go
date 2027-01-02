@@ -1,6 +1,7 @@
 package stringx
 
 import (
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -21,6 +22,13 @@ type replacerNode struct {
 	terminal bool
 }
 
+// replacerRuneChild 是根节点非 ASCII 子节点（rune → *replacerNode），构造期
+// 按 rune 升序排序，首字符非 ASCII 时二分查找替代 map[rune] 查找。
+type replacerRuneChild struct {
+	rn   rune
+	node *replacerNode
+}
+
 // Replacer 多模式字符串替换器。
 // 与 strings.Replacer 的差异：按 rune 对齐匹配（不撕裂 UTF-8），
 // 且同一起点恒取最长匹配。
@@ -28,8 +36,11 @@ type Replacer struct {
 	root *replacerNode
 	// ascii 是 root 的 ASCII 首字符直查表：无命中文本占绝大多数，逐 rune
 	// DecodeRuneInString + map[rune] 查找是热路径大头；ASCII 字节 < 0x80
-	// 直接数组索引（免解码、免哈希），非 ASCII/后续层不查此表。
+	// 直接数组索引（免解码、免哈希）。
 	ascii [utf8.RuneSelf]*replacerNode
+	// nonASCII 是 root 的非 ASCII 子节点（构造期按 rune 升序排序）：首字符
+	// 非 ASCII（中文/日文遮罩词表）时二分查找替代 map[rune] 查找。
+	nonASCII []replacerRuneChild
 }
 
 // NewReplacer 创建多模式替换器：patterns[i] 命中的子串替换为 repls[i]。
@@ -67,9 +78,30 @@ func NewReplacer(patterns, repls []string) (*Replacer, error) {
 	for rn, child := range root.children {
 		if rn < utf8.RuneSelf {
 			r.ascii[rn] = child
+			continue
+		}
+		r.nonASCII = append(r.nonASCII, replacerRuneChild{rn: rn, node: child})
+	}
+	sort.Slice(r.nonASCII, func(i, j int) bool { return r.nonASCII[i].rn < r.nonASCII[j].rn })
+	return r, nil
+}
+
+// rootRuneChild 返回根节点对非 ASCII rune rn 的子节点：排序切片二分查找
+// （root.children 是 map，热路径哈希查找换成连续内存二分）。
+func (r *Replacer) rootRuneChild(rn rune) *replacerNode {
+	lo, hi := 0, len(r.nonASCII)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		switch {
+		case r.nonASCII[mid].rn < rn:
+			lo = mid + 1
+		case r.nonASCII[mid].rn > rn:
+			hi = mid
+		default:
+			return r.nonASCII[mid].node
 		}
 	}
-	return r, nil
+	return nil
 }
 
 // NewMask 创建遮罩替换器：把 words 中每个词替换为等 rune 数的 mask 串。
@@ -103,10 +135,17 @@ func (r *Replacer) Replace(text string) string {
 		for j := i; j < len(text); {
 			var size int
 			var next *replacerNode
-			if j == i && text[j] < utf8.RuneSelf {
-				// 根层 ASCII 直查（node == r.root）：免 DecodeRune + map 哈希
-				size = 1
-				next = r.ascii[text[j]]
+			if j == i {
+				if b := text[j]; b < utf8.RuneSelf {
+					// 根层 ASCII 直查（node == r.root）：免 DecodeRune + map 哈希
+					size = 1
+					next = r.ascii[b]
+				} else {
+					// 根层非 ASCII：排序切片二分查找替代 map[rune]
+					var rn rune
+					rn, size = utf8.DecodeRuneInString(text[j:])
+					next = r.rootRuneChild(rn)
+				}
 			} else {
 				var rn rune
 				rn, size = utf8.DecodeRuneInString(text[j:])
