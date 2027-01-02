@@ -21,7 +21,7 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 设计原则：
 
 - **按包编译**：import 哪个子包用哪个，go.mod 只多一条 require，二进制零冗余
-- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [authx](https://github.com/oekit/authx)，原 kitx）
+- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [kitx](https://github.com/oekit/kitx)，2026-11-23 曾改名 authx、2027-01-01 改回 kitx）
 - **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（42/42 包）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
 
 ## 包清单
