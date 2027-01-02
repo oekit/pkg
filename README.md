@@ -1,6 +1,6 @@
 # pkg
 
-> 微工具集 42 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub/envx/seqgate/procfs——procfs（v0.83.0 起新增）：/proc 读取/解析原语——PSI pressure（/proc/pressure/{cpu,memory,io}）与进程 stat/status（/proc/<pid>/{stat,status}）及通用 `label k=v` / `key: value` 行解析；文件缺失（ErrUnsupported）/字段缺行（OK 位）显式表达、绝不伪装零值，Linux 专用读取面 _linux.go 隔离、非 Linux 返回 ErrUnsupported——seqgate（v0.80.0 起新增）：按键单调序号闸 + 在途精确回滚——`Gate` 按键独立计数，`Accept` 挡下序号不递增的写入（`ErrStaleSeq` 可 errors.Is 判定），`Commit` 把已落库的序号从在途集摘除并抬成已落库地板（无它则成功序号永不离场、在途集长 run 下无界增长），`Release` 把「已接受但未落库」的序号**精确**回滚使同序号可重试（地板回落到「剩余在途值与已落库地板」的较大者而非清零——清零会让陈旧慢写畅通无阻；已落库地板永不因回滚消失），`Seed` 用已持久化事实重建基线（进程重启后闸是空的，不灌基线等于放弃这道闸）；收编自 goagent-kernel#664 的 checkpoint.SeqGate，判定语义按 kernel#724（P0）修正、既有用例整体随迁且地板语义逐条对齐——envx（v0.76.0 起新增）：K=V 环境变量清单纪律单源（逐条 K=V 形态校验 / 键冲突即拒不静默覆盖 / 确定性排序 / 错误文案只报键与序号不携值，pkg#722 收编件）；besteffort（v0.68.0 起新增）：弃子限时执行原语 Do——到点返回真实超时、fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编）
+> 微工具集 44 合 1（零第三方依赖，仅标准库）——errors/bloomx/besteffort/contextx/ctxscope/container/distlock/stringx/slicex/enumx/convert/encoding/gosafe/jsonrepair/httpjson/mathx/pathx/pagination/ptrx/reflectx/secretx/shellx/timex/cache/bufiox/strmap/singleflighttest/urlguard/webhook/cli/pack/procx/tarx/resumable/auditchain/canon/sse/pii/subhub/envx/seqgate/procfs/kv/redact——procfs（v0.83.0 起新增）：/proc 读取/解析原语——PSI pressure（/proc/pressure/{cpu,memory,io}）与进程 stat/status（/proc/<pid>/{stat,status}）及通用 `label k=v` / `key: value` 行解析；文件缺失（ErrUnsupported）/字段缺行（OK 位）显式表达、绝不伪装零值，Linux 专用读取面 _linux.go 隔离、非 Linux 返回 ErrUnsupported——seqgate（v0.80.0 起新增）：按键单调序号闸 + 在途精确回滚——`Gate` 按键独立计数，`Accept` 挡下序号不递增的写入（`ErrStaleSeq` 可 errors.Is 判定），`Commit` 把已落库的序号从在途集摘除并抬成已落库地板（无它则成功序号永不离场、在途集长 run 下无界增长），`Release` 把「已接受但未落库」的序号**精确**回滚使同序号可重试（地板回落到「剩余在途值与已落库地板」的较大者而非清零——清零会让陈旧慢写畅通无阻；已落库地板永不因回滚消失），`Seed` 用已持久化事实重建基线（进程重启后闸是空的，不灌基线等于放弃这道闸）；收编自 goagent-kernel#664 的 checkpoint.SeqGate，判定语义按 kernel#724（P0）修正、既有用例整体随迁且地板语义逐条对齐——envx（v0.76.0 起新增）：K=V 环境变量清单纪律单源（逐条 K=V 形态校验 / 键冲突即拒不静默覆盖 / 确定性排序 / 错误文案只报键与序号不携值，pkg#722 收编件）；besteffort（v0.68.0 起新增）：弃子限时执行原语 Do——到点返回真实超时、fn 后台继续至自然完成（redisx#296 黑洞基准裁决收编）；kv（v0.85.0 起新增）：后端中立 KV 契约 + LocalStore（内存 LRU 实现）+ kvtest 契约套件（自 redisx/kv 迁入中立面，pkg#806）——redact（v0.95.0 起新增）：请求体/日志字段敏感信息脱敏原语（凭证全量打码 ***REDACTED***，与 stringx.Masker/pii 的定位口径分开，pkg#989/#990）
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
 > 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
@@ -21,8 +21,8 @@ CLI 子命令分发、迁移包容器等日常高频需求。标识与校验（u
 设计原则：
 
 - **按包编译**：import 哪个子包用哪个，go.mod 只多一条 require，二进制零冗余
-- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [authx](https://github.com/oekit/authx)，原 kitx）
-- **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（42/42 包）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
+- **零第三方依赖（本仓硬规则，CI 强制）**：go.mod 永不出现 require——全部子包仅依赖标准库；需要三方能力的基础工具拆独立仓（先例：validator/uidgen → [kitx](https://github.com/oekit/kitx)，2026-11-23 曾改名 authx、2027-01-01 改回 kitx）
+- **生产验证**：代码源自 enjoydream 后端服务多年共用积累，带完整单元测试（51/53 包；余下 errors/panictest、kv/kvtest 为契约测试套件，由消费方驱动）；新收编子包（v0.76.0 起的 envx 等）随收编带完整单测上线，生产年限按收编起算
 
 ## 包清单
 
