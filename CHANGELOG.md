@@ -1,3 +1,7 @@
+## [v0.95.1] — 2027-01-02
+
+- feat(urlguard)：新增守卫式 HTTP 客户端装配——Transport（拨号期 IP 复检）、Client（拨号 + 逐跳重定向校验）、RedirectCheck（10 跳上限）、Check 与 AddrAllowed；调用方保留自己的白名单策略，不内置平台 CIDR 或环境变量（#999）
+
 ## [v0.95.0] — 2027-01-01
 
 - 新增 redact 子包（Experimental）：请求体与日志字段敏感信息脱敏原语——凭证一律全量打码 `***REDACTED***` 不留定位线索（刻意区别于 stringx.Masker / pii 的「保留首尾 ≤4 字符」定位口径；收编 6 个服务仓各存一份的 sanitizeBody 漂移口径，实测过真实凭证泄漏）；IsSensitiveKey 子串键判定（refresh_token / x-api-key 等派生键一并命中）、Map 递归脱敏、RawText / Body 非 JSON 请求体兜底、Truncate、Fingerprint（sha256 可对账不可复原）（#989）
