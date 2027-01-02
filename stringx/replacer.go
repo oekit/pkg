@@ -79,13 +79,22 @@ func (r *Replacer) Replace(text string) string {
 	if r == nil || r.root == nil || len(r.root.children) == 0 {
 		return text
 	}
+	// 惰性构建：无命中时直接返回原串（0 分配、0 字节写出）——敏感词遮罩等
+	// 场景绝大多数文本都不命中，旧实现无条件 Grow(len(text)) 并逐 rune
+	// 回写整段，无命中路径也整段拷贝。首次命中后才建 Builder，且未命中
+	// 区间按段一次写出（不再逐 rune WriteString）。
 	var b strings.Builder
-	b.Grow(len(text))
+	built := false
+	start := 0 // 上一个替换点之后尚未写出的区间起点
 	for i := 0; i < len(text); {
 		node := r.root
 		lastEnd, lastRepl := -1, ""
+		firstSize := 0
 		for j := i; j < len(text); {
 			rn, size := utf8.DecodeRuneInString(text[j:])
+			if j == i {
+				firstSize = size
+			}
 			next, ok := node.children[rn]
 			if !ok {
 				break
@@ -97,13 +106,24 @@ func (r *Replacer) Replace(text string) string {
 			}
 		}
 		if lastEnd > 0 {
+			if !built {
+				b.Grow(len(text))
+				built = true
+			}
+			b.WriteString(text[start:i])
 			b.WriteString(lastRepl)
 			i = lastEnd
-		} else {
-			_, size := utf8.DecodeRuneInString(text[i:])
-			b.WriteString(text[i : i+size])
-			i += size
+			start = i
+			continue
 		}
+		// 未命中的 rune：复用首轮解码的宽度推进（旧实现回落分支再次
+		// DecodeRuneInString 解同一个 rune）；按原始字节宽度跳过，非法
+		// UTF-8 序列原样保留不被改写为 U+FFFD。
+		i += firstSize
 	}
+	if !built {
+		return text
+	}
+	b.WriteString(text[start:])
 	return b.String()
 }
