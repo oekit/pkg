@@ -28,3 +28,9 @@ func BenchmarkReplacerReplace_Hit(b *testing.B) {
 func BenchmarkReplacerReplace_Multibyte(b *testing.B) {
 	benchReplacer(b, []string{"赌博", "吸毒"}, strings.Repeat("禁止赌博和吸毒，这是一段干净的文本。", 20))
 }
+
+// MultibyteNoMatch 中文无命中遮罩：钉住非 ASCII 根首字符查找路径
+// （排序切片二分 vs map[rune]）。
+func BenchmarkReplacerReplace_MultibyteNoMatch(b *testing.B) {
+	benchReplacer(b, []string{"赌博", "吸毒", "违禁"}, strings.Repeat("这是一段完全干净的中文文本，用于测试无命中路径。", 20))
+}

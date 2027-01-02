@@ -79,6 +79,32 @@ func TestReplacerLongestMatch(t *testing.T) {
 	}
 }
 
+// TestReplacerNonASCIIRootLookup 多枚非 ASCII 根首字符（排序切片二分查找）
+// 与 ASCII 词混用：命中/未命中/混合文本逐条核对。
+func TestReplacerNonASCIIRootLookup(t *testing.T) {
+	r, err := NewReplacer([]string{"赌博", "吸毒", "违禁", "bad"}, []string{"1", "2", "3", "4"})
+	if err != nil {
+		t.Fatalf("NewReplacer err = %v", err)
+	}
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"多枚非 ASCII 命中", "禁止赌博和吸毒", "禁止1和2"},
+		{"非 ASCII 未命中", "这里没有敏感词", "这里没有敏感词"},
+		{"非 ASCII 与 ASCII 混用", "违禁bad内容", "34内容"},
+		{"ASCII 根命中仍走直查", "a bad word", "a 4 word"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := r.Replace(tt.in); got != tt.want {
+				t.Errorf("Replace(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestReplacerEmptyReplacement 空替换串表示删除该词。
 func TestReplacerEmptyReplacement(t *testing.T) {
 	r, err := NewReplacer([]string{"foo"}, []string{""})
