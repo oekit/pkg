@@ -1,3 +1,7 @@
+## [v0.95.2] — 2027-01-02
+
+- redact：顶层 JSON 数组走 JSON 路径脱敏（不再落 RawText 透出凭证）；Truncate 按 rune 边界回退保持合法 UTF-8；RawText 键词表与 IsSensitiveKey 同源（authorization/cookie/session/apikey/x-api-key 全覆盖）（#1003 #1004 #1005）
+
 ## [v0.95.1] — 2027-01-02
 
 - feat(urlguard)：新增守卫式 HTTP 客户端装配——Transport（拨号期 IP 复检）、Client（拨号 + 逐跳重定向校验）、RedirectCheck（10 跳上限）、Check 与 AddrAllowed；调用方保留自己的白名单策略，不内置平台 CIDR 或环境变量（#999）
